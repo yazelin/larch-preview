@@ -13,14 +13,16 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import sys
 import threading
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
-from lp import cloud, feedback, rewrite
+from lp import collab, cloud, feedback, rewrite
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 VENDOR = os.path.join(ROOT, 'vendor', 'larch')
@@ -75,6 +77,7 @@ class Preview:
         self.line = 0          # 從那張卡的第幾句開始（按 ← 回上一句用）
         self.notice = None
         self.lock = threading.Lock()
+        self.collab = {'epoch': secrets.token_hex(8), 'version': 0, 'receipts': {}}   # /studio 共同編輯，單人本機版
 
     def load(self):
         with open(self.path, encoding='utf-8') as f:
@@ -228,6 +231,10 @@ def make_server(preview, port, vendor=VENDOR):
                     return self.send(200, {})
                 if re.fullmatch(r'/api/account/projects/[^/]+', path):
                     return self.send_project()
+                if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
+                    q = parse_qs(urlparse(self.path).query)
+                    snap = self.snapshot(q.get('clientId', [''])[0])
+                    return self.send(200, snap) if q.get('snapshot') else self.stream_snapshot(snap)
                 if path == '/api/lp/sync/info':
                     proj = preview.load()
                     return self.send(200, {
@@ -322,6 +329,45 @@ def make_server(preview, port, vendor=VENDOR):
             self.end_headers()
             self.wfile.write(body)
 
+        def snapshot(self, client_id):
+            c = preview.collab
+            return {'project': preview.load(), 'revision': self.revision(), 'epoch': c['epoch'], 'version': c['version'],
+                    'editable': True, 'clientId': client_id, 'receipts': dict(c['receipts'])}
+
+        def stream_snapshot(self, snap):
+            # EventSource：先送一次快照，之後只送心跳讓連線開著（單人，不需要轉發別人的改動）
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            try:
+                self.wfile.write(b'event: snapshot\ndata: ' + json.dumps(snap, ensure_ascii=False).encode('utf-8') + b'\n\n')
+                self.wfile.flush()
+                while True:
+                    time.sleep(15)
+                    self.wfile.write(b': ping\n\n')
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def collab_post(self):
+            batch = self.body()
+            with preview.lock:
+                project = collab.apply_edits(preview.load(), batch.get('edits') or [])
+                board = next((b for b in project.get('boards') or [] if b.get('id') == project.get('activeBoardId')), None) \
+                    or (project.get('boards') or [None])[0]
+                if board:   # 頂層 nodes／edges 跟著作用中的白板，舊格式的讀者才不會看到過期內容
+                    project['nodes'], project['edges'] = board.get('nodes') or [], board.get('edges') or []
+                tmp = preview.path + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(project, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, preview.path)
+                c = preview.collab
+                c['version'] += 1
+                if batch.get('clientId'):
+                    c['receipts'][batch['clientId']] = max(c['receipts'].get(batch['clientId'], 0), int(batch.get('sequence') or 0))
+                return self.send(200, {'ok': True, 'revision': self.revision(), 'version': c['version'], 'receipts': dict(c['receipts'])})
+
         def do_PUT(self):
             path = urlparse(self.path).path
             if not self.host_ok() or not self.origin_ok() or not re.fullmatch(r'/api/account/projects/[^/]+', path):
@@ -338,12 +384,14 @@ def make_server(preview, port, vendor=VENDOR):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if not self.host_ok() or (path.startswith('/api/lp/') and not self.origin_ok()):
+            if not self.host_ok() or (path.startswith(('/api/lp/', '/api/account/')) and not self.origin_ok()):
                 return self.send(403, {'error': 'forbidden'})
             if path.startswith('/webgame/'):
                 return self.send(405, {'error': 'web game files are read-only'})
             if path == '/api/runtime/web-game-chat':
                 return self.send(503, {'error': 'larch-preview: 網頁遊戲的 AI 聊天在本機無法使用'})
+            if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
+                return self.collab_post()
             try:
                 if path == '/api/lp/card':
                     with preview.lock:
