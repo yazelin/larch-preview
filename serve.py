@@ -127,6 +127,7 @@ def describe(e):
 
 
 # /api/media/proxy 只替 Larch 自己的素材網址代抓（RPG 引擎的圖都走這支），其他網址一律拒絕
+LOCAL_USER = {'id': 'local', 'email': 'local@localhost', 'name': '本機', 'displayName': '本機'}
 MEDIA_HOSTS = re.compile(r'^(pub-[0-9a-f]+\.r2\.dev|larch\.ink|[a-z0-9-]+\.larch\.ink)$')
 _media_cache = {}   # ponytail: 不設上限的記憶體快取，一次預覽一個專案、素材量有限；真的吃太多記憶體再改 LRU
 
@@ -220,6 +221,13 @@ def make_server(preview, port, vendor=VENDOR):
                     return self.send(200, preview.load())
                 if path == '/api/lp/feedback':
                     return self.send(200, feedback.read_all(os.path.join(preview.dir, 'feedback')))
+                # ponytail: 探路版。讓 /studio 編輯器讀寫本機專案檔，只接它開白板要的幾支
+                if path == '/api/auth/session':
+                    return self.send(200, {'user': LOCAL_USER})
+                if path == '/api/public/analytics-config':
+                    return self.send(200, {})
+                if re.fullmatch(r'/api/account/projects/[^/]+', path):
+                    return self.send_project()
                 if path == '/api/lp/sync/info':
                     proj = preview.load()
                     return self.send(200, {
@@ -301,6 +309,32 @@ def make_server(preview, port, vendor=VENDOR):
             except OSError as e:
                 return self.send(502, {'error': str(e)})
             return self.send(200, data, ctype)
+
+        def revision(self):
+            return os.stat(preview.path).st_mtime_ns // 1_000_000
+
+        def send_project(self, code=200):
+            body = json.dumps(preview.load(), ensure_ascii=False).encode('utf-8')
+            self.send_response(code)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('X-Larch-Revision', str(self.revision()))
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_PUT(self):
+            path = urlparse(self.path).path
+            if not self.host_ok() or not self.origin_ok() or not re.fullmatch(r'/api/account/projects/[^/]+', path):
+                return self.send(403, {'error': 'forbidden'})
+            with preview.lock:
+                if self.headers.get('If-Match') != str(self.revision()):
+                    return self.send(409, {'error': '本機專案檔在編輯器載入後被改過（例如 VS Code），請重新整理再改'})
+                project = self.body()
+                tmp = preview.path + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(project, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, preview.path)
+                return self.send_project()
 
         def do_POST(self):
             path = urlparse(self.path).path
