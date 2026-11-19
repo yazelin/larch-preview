@@ -122,6 +122,42 @@ try {
   await page.screenshot({ path: 'smoke-fail.png' }).catch(() => {});
 }
 
+// 同一個 demo 再切成自訂對話框，驗證 sandbox iframe 的回饋定位與 ←。
+try {
+  if (await page.evaluate(() => new URL(location.href).searchParams.get('view') === 'board')) {
+    await page.click('#view-toggle');
+  }
+  const p = JSON.parse(readFileSync(pj, 'utf-8'));
+  p.settings.customInterfaces ||= {};
+  p.settings.customInterfaces.dialogue = {
+    enabled: true,
+    html: '<section><p data-larch-slot="speaker"></p><p data-larch-slot="text"></p><button data-larch-action="advance">下一句</button></section>',
+  };
+  writeFileSync(pj, JSON.stringify(p));
+
+  const frame = page.frameLocator('#player');
+  const custom = frame.frameLocator('iframe.custom-interface-frame.custom-interface-dialogue');
+  const text = custom.locator('[data-larch-slot="text"]');
+  await text.getByText('歡迎改過了。').waitFor({ timeout: 15000 });
+  await custom.locator('[data-larch-action="advance"]').click();
+  await text.getByText('嚮導指了指另一扇門。').waitFor({ timeout: 10000 });
+
+  await page.locator('#player').focus();
+  await page.keyboard.press('f');
+  await page.locator('#fb[open]').waitFor({ timeout: 10000 });
+  const customAt = JSON.parse(await page.locator('#fb-at').inputValue());
+  if (customAt.nodeId !== 'd1' || customAt.lineIndex !== 1 || customAt.matched !== 'exact') {
+    throw new Error(`自訂對話框回饋位置判斷錯：${JSON.stringify(customAt)}`);
+  }
+  await page.click('#fb-cancel');
+  await page.locator('#player').focus();
+  await page.keyboard.press('ArrowLeft');
+  await text.getByText('歡迎改過了。').waitFor({ timeout: 10000 });
+  step('自訂對話框下 F 精確定位，← 回上一句正常');
+} catch (e) {
+  await fail(e.stack || String(e));
+}
+
 await browser.close();
 server.kill();
 rmSync(dir, { recursive: true });
