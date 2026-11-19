@@ -1,5 +1,5 @@
 import { follow, lines, locate, plainText } from './match.js';
-import { bridgeCustomDialogue, customDialogueMessage, prioritizeMatches } from './current-line.js';
+import { customDialogueMessage, prioritizeMatches } from './current-line.js';
 
 const $ = s => document.querySelector(s);
 const player = $('#player');
@@ -12,9 +12,6 @@ let shot = null;          // 這次回饋的截圖 data URL
 let paused = [];          // 開面板時暫停的 <audio>/<video>
 let trail = [];
 let urlError = null;      // 網址帶了找不到的卡片：常駐顯示，直到下一次跳卡           // 走過的位置 {nodeId, lineIndex}，按 ← 回上一張卡時用
-let playerObserver = null;
-let dialogueFrame = null;
-let dialogueFrameSrcdoc = null;
 let dialogueLine = null;
 let dialogueAt = null;
 
@@ -126,8 +123,7 @@ function shownLine() {
     const speaker = doc.querySelector('.vn2-nameplate b')?.textContent.trim() || '';
     return { speaker, text };
   }
-  const frame = doc?.querySelector('iframe.custom-interface-frame.custom-interface-dialogue');
-  if (frame && frame === dialogueFrame && dialogueLine) return { ...dialogueLine, custom: true };
+  if (customDialogueFrame() && dialogueLine) return { ...dialogueLine, custom: true };
   return null;
 }
 
@@ -150,37 +146,19 @@ function customDialogueFrame() {
   return player.contentDocument?.querySelector('iframe.custom-interface-frame.custom-interface-dialogue') || null;
 }
 
-function hookCustomDialogue() {
-  const frame = customDialogueFrame();
-  if (frame !== dialogueFrame) {
-    dialogueFrame = frame;
-    dialogueFrameSrcdoc = null;
-    dialogueLine = null;
-    dialogueAt = null;
-  }
-  if (!frame) return;
-
-  const srcdoc = frame.getAttribute('srcdoc') || '';
-  if (srcdoc !== dialogueFrameSrcdoc) {
-    dialogueLine = null;
-    dialogueAt = null;
-    dialogueFrameSrcdoc = srcdoc;
-  }
-  const bridged = bridgeCustomDialogue(srcdoc);
-  if (bridged !== srcdoc) {
-    dialogueFrameSrcdoc = bridged;
-    frame.setAttribute('srcdoc', bridged);
-  }
-}
-
 function onCustomDialogueMessage(e) {
   const frame = customDialogueFrame();
   if (!frame || e.source !== frame.contentWindow) return;
+  if (e.data?.type === 'larch-preview:custom-dialogue-back') {
+    back();
+    return;
+  }
   const line = customDialogueMessage(e.data);
-  if (!line) return;
-  dialogueLine = line;
+  if (!line || !line.text.trim()) return;
   const cands = locate(project || {}, line.speaker, line.text);
-  dialogueAt = prioritizeMatches(project || {}, cands, dialogueAt, last?.card)[0] || null;
+  if (!cands.length) return;
+  dialogueLine = line;
+  dialogueAt = prioritizeMatches(project || {}, cands, dialogueAt, last?.card)[0] || dialogueAt;
 }
 
 function reloadPlayer() {
@@ -371,7 +349,9 @@ async function back() {
     to = { card: prev.nodeId, line: Math.max(0, n - 1) };
     trail = trail.slice(0, trail.lastIndexOf(prev) + 1);
   }
+  const sameStart = last?.card === to.card && (Number(last?.line) || 0) === to.line;
   await go(to.card, to.line);
+  if (sameStart) reloadPlayer();
 }
 
 const syncDialog = $('#sync-dialog');
@@ -493,22 +473,11 @@ function onKey(e) {
 
 document.addEventListener('keydown', onKey, true);
 const hookPlayerKeys = () => {
-  playerObserver?.disconnect();
-  dialogueFrame = null;
-  dialogueFrameSrcdoc = null;
   dialogueLine = null;
   dialogueAt = null;
   player.contentWindow.addEventListener('keydown', onKey, true);
   rpg = { vars: {}, card: null, map: null, pos: null, recent: [] };   // 播放器重整＝重新開始，舊的 RPG 狀態不算
   player.contentWindow.addEventListener('message', onRpgMsg);
-  const doc = player.contentDocument;
-  if (doc?.documentElement) {
-    playerObserver = new MutationObserver(hookCustomDialogue);
-    playerObserver.observe(doc.documentElement, {
-      childList: true, subtree: true, attributes: true, attributeFilter: ['srcdoc'],
-    });
-    hookCustomDialogue();
-  }
 };
 window.addEventListener('message', onCustomDialogueMessage);
 player.addEventListener('load', hookPlayerKeys);
