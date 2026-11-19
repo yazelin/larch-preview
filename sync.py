@@ -73,6 +73,8 @@ def get(url):
 def crawl(dest, html):
     os.makedirs(os.path.join(dest, 'assets'))
     os.makedirs(os.path.join(dest, 'sfx'))
+    # Cloudflare 在官網 HTML 注入的 email-decode 腳本，本機不存在，留著會讓播放器顯示「資源載入失敗」整個起不來（2026-11-19）
+    html = re.sub(r'<script[^>]*/cdn-cgi/[^>]*></script>', '', html)
     with open(os.path.join(dest, 'index.html'), 'w', encoding='utf-8') as f:
         f.write(html)
     queue = deque(extract_refs(html))
