@@ -135,6 +135,8 @@ try {
   };
   writeFileSync(pj, JSON.stringify(p));
 
+  // 白板內的試播不會改外層預覽的跳卡位置。
+  await page.locator('#jump').selectOption('d1');
   const frame = page.frameLocator('#player');
   const custom = frame.frameLocator('iframe.custom-interface-frame.custom-interface-dialogue');
   const text = custom.locator('[data-larch-slot="text"]');
@@ -142,7 +144,8 @@ try {
   await custom.locator('[data-larch-action="advance"]').click();
   await text.getByText('嚮導指了指另一扇門。').waitFor({ timeout: 10000 });
 
-  await page.locator('#player').focus();
+  // 從 sandbox 對話框把焦點移回接收快捷鍵的外層頁面。
+  await page.locator('#fb-open').focus();
   await page.keyboard.press('f');
   await page.locator('#fb[open]').waitFor({ timeout: 10000 });
   const customAt = JSON.parse(await page.locator('#fb-at').inputValue());
@@ -150,7 +153,7 @@ try {
     throw new Error(`自訂對話框回饋位置判斷錯：${JSON.stringify(customAt)}`);
   }
   await page.click('#fb-cancel');
-  await page.locator('#player').focus();
+  await page.locator('#fb-open').focus();
   await page.keyboard.press('ArrowLeft');
   await text.getByText('歡迎改過了。').waitFor({ timeout: 10000 });
   step('自訂對話框下 F 精確定位，← 回上一句正常');

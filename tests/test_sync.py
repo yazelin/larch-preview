@@ -68,6 +68,14 @@ class Crawl(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'lazy-CkAB12_x.js'):
             self.crawl({'https://larch.ink/assets/lazy-CkAB12_x.js': 404})
 
+    def test_tolerated_hashed_chunk_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(sync, 'get', self.fake_get({'https://larch.ink/assets/lazy-CkAB12_x.js': 404})):
+            sync.crawl(os.path.join(d, 'v'), HTML, frozenset({'lazy-CkAB12_x.js'}))
+            assets = sorted(os.listdir(os.path.join(d, 'v', 'assets')))
+        self.assertIn('index-lg9nGv1N.js', assets)
+        self.assertNotIn('lazy-CkAB12_x.js', assets)
+
     def test_get_retries_server_errors(self):
         calls = []
         class R(io.BytesIO):
@@ -151,6 +159,29 @@ class CrawlRetries(unittest.TestCase):
         self.assertEqual(result, 'index-aaaaaaaa.js')
         sleep.assert_called_once_with(0)
         self.assertEqual(calls.count(f'{sync.BASE}/assets/index-aaaaaaaa.js'), 2)
+
+    def test_same_chunk_missing_twice_with_same_version_is_tolerated(self):
+        # 官網自己就缺的檔（例如第五屆活動頁）：等一輪後還是同一批 404，第三輪容許它缺、照常成功
+        html = '<script type="module" src="/assets/index-aaaaaaaa.js"></script>'
+        lazy = f'{sync.BASE}/assets/FifthChallengePage-O7i3RmAQ.js'
+
+        def fake_get(url):
+            if url == f'{sync.BASE}/assets/index-aaaaaaaa.js':
+                return b'import("./FifthChallengePage-O7i3RmAQ.js")'
+            if url == lazy:
+                raise self.missing(url)
+            if url.startswith(f'{sync.BASE}/?sync='):
+                return html.encode()
+            return b''
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(sync, 'get', fake_get), \
+                mock.patch.object(sync, 'RETRY_WAIT_SECONDS', 0), \
+                mock.patch.object(sync.time, 'sleep') as sleep:
+            result = sync.crawl_with_retries(os.path.join(d, 'vendor'), html)
+            self.assertTrue(os.path.exists(os.path.join(d, 'vendor', 'assets', 'index-aaaaaaaa.js')))
+        self.assertEqual(result, 'index-aaaaaaaa.js')
+        sleep.assert_called_once_with(0)
 
     def test_four_failed_rounds_leave_existing_cache_untouched(self):
         html = self.page('aaaaaaaa')

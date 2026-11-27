@@ -13,11 +13,12 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import sys
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
 from lp import cloud, feedback, rewrite
 
@@ -25,9 +26,45 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 VENDOR = os.path.join(ROOT, 'vendor', 'larch')
 SHELL = os.path.join(ROOT, 'shell')
 MAX_BODY = 30 * 1024 * 1024
+WEBGAME_ORIGIN = 'https://larch.ink'
+WEBGAME_HEADERS = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Encoding, Accept-Ranges',
+    'Content-Security-Policy': 'sandbox allow-scripts allow-pointer-lock allow-orientation-lock',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'X-Content-Type-Options': 'nosniff',
+}
+WEBGAME_TYPES = {
+    '.wasm': 'application/wasm',
+    '.data': 'application/octet-stream',
+    '.unityweb': 'application/octet-stream',
+    '.js': 'application/javascript',
+    '.mjs': 'application/javascript',
+}
+DIALOGUE_BRIDGE = """<script data-larch-preview-dialogue-bridge>
+addEventListener('larch:state', ({ detail }) => {
+    const { speaker, text, runs } = detail || {};
+    parent.parent.postMessage({
+        type: 'larch-preview:custom-dialogue-line',
+        speaker,
+        text: typeof text === 'string' ? text : runs?.map(run => run?.text || '').join(''),
+    }, '*');
+});
+</script>"""
 mimetypes.add_type('application/javascript', '.js')
 mimetypes.add_type('image/svg+xml', '.svg')
 mimetypes.add_type('image/webp', '.webp')
+
+
+def player_project(project):
+    project = rewrite.localize_urls(project)
+    interfaces = project['settings'].get('customInterfaces')
+    dialogue = interfaces.get('dialogue') if isinstance(interfaces, dict) else None
+    if isinstance(dialogue, dict) and dialogue.get('enabled'):
+        html = dialogue.get('html')
+        if isinstance(html, str) and html.strip() and 'data-larch-preview-dialogue-bridge' not in html:
+            dialogue['html'] = DIALOGUE_BRIDGE + html
+    return project
 
 
 class Preview:
@@ -51,12 +88,12 @@ class Preview:
             self.card, self.line = None, 0
         if self.card:
             project, board, reachable = rewrite.jump_to_card(project, self.card, self.line)
-        return rewrite.wrap_market(rewrite.localize_urls(project), board), reachable
+        return rewrite.wrap_market(player_project(project), board), reachable
 
     def board(self):
         """官方白板頁（/preview/<token>?view=board）跟伺服器要的 GET /api/preview/<token>。
         白板顯示專案本來的樣子，不套跳卡；最外層的 nodes/edges 要補，缺了白板一片空白（2026-09-30 實測）。"""
-        snap = rewrite.wrap_market(rewrite.localize_urls(self.load()))['project']
+        snap = rewrite.wrap_market(player_project(self.load()))['project']
         return {'id': 'preview-local', 'projectId': snap['id'], 'permission': 'view', 'snapshot': snap,
                 'updatedAt': datetime.datetime.fromtimestamp(os.stat(self.path).st_mtime, datetime.timezone.utc).isoformat(),
                 'expiresAt': '2099-01-01T00:00:00+00:00', 'comments': []}
@@ -108,8 +145,32 @@ def safe_join(base, rel):
     return full if os.path.commonpath([base, full]) == base and os.path.isfile(full) else None
 
 
+def webgame_file_headers(path):
+    stem, suffix = os.path.splitext(path)
+    encoding = {'.gz': 'gzip', '.br': 'br'}.get(suffix.lower())
+    if encoding:
+        path = stem
+    # Unity 的 .unityweb 由 loader 自行解壓縮。
+    suffix = os.path.splitext(path)[1].lower()
+    content_type = WEBGAME_TYPES.get(suffix) or mimetypes.guess_type(path)[0]
+    headers = {'Content-Type': content_type or 'application/octet-stream'}
+    if encoding:
+        headers['Content-Encoding'] = encoding
+    return headers
+
+
 def make_server(preview, port, vendor=VENDOR):
     class H(BaseHTTPRequestHandler):
+        def send_webgame(self, status, stream, headers):
+            self.send_response(status)
+            for name, value in {**WEBGAME_HEADERS, 'Cache-Control': 'no-store', **headers}.items():
+                self.send_header(name, value)
+            self.end_headers()
+            try:
+                shutil.copyfileobj(stream, self.wfile)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # 玩家離開卡片時，瀏覽器可能取消還在下載的檔案
+
         def send(self, code, body, ctype='application/json; charset=utf-8'):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode()
@@ -146,7 +207,8 @@ def make_server(preview, port, vendor=VENDOR):
         def do_GET(self):
             if not self.host_ok():
                 return self.send(403, {'error': 'host not allowed'})
-            path = unquote(urlparse(self.path).path)
+            target = urlsplit(self.path)
+            path = unquote(target.path)
             try:
                 if path.startswith('/api/marketplace/local'):
                     return self.send(200, preview.market()[0])
@@ -170,6 +232,8 @@ def make_server(preview, port, vendor=VENDOR):
                 return self.send(500, {'error': describe(e)})
             if path == '/api/media/proxy':
                 return self.media_proxy(parse_qs(urlparse(self.path).query).get('url', [''])[0])
+            if path.startswith('/webgame/'):
+                return self.webgame(path, target.query)
             if path.startswith('/api/'):
                 # 不認得的 API 回 404，跟播放器在未登入、離線時看到的一樣；回 {} 會被當成已登入、有存檔
                 return self.send(404, {'error': 'not available offline'})
@@ -184,6 +248,45 @@ def make_server(preview, port, vendor=VENDOR):
             if '.' in os.path.basename(path):   # 根目錄的 logo、favicon
                 return self.send_file(safe_join(os.path.join(vendor, 'root'), path.lstrip('/')))
             return self.send_file(os.path.join(vendor, 'index.html'))   # SPA 萬用路由
+
+        def webgame(self, path, query):
+            game, _, rel = path[len('/webgame/'):].partition('/')
+            if (not rewrite.WEBGAME_ID.fullmatch(game) or any(part in ('', '.', '..') for part in rel.split('/'))
+                    or '\\' in rel or any(ord(char) < 32 or ord(char) == 127 for char in rel)):
+                return self.send(400, {'error': 'invalid web game path'})
+
+            root = os.path.realpath(preview.dir)
+            game_dir = os.path.join(root, 'webgame', game)
+            if os.path.realpath(game_dir) != game_dir:
+                return self.send(403, {'error': 'web game directory cannot be a symbolic link'})
+            if os.path.isdir(game_dir):
+                local = safe_join(game_dir, rel)
+                if not local:
+                    return self.send(404, {'error': 'web game file not found'})
+                with open(local, 'rb') as stream:
+                    headers = webgame_file_headers(rel)
+                    headers['Content-Length'] = str(os.fstat(stream.fileno()).st_size)
+                    return self.send_webgame(200, stream, headers)
+
+            url = f'{WEBGAME_ORIGIN}{quote(path)}'
+            if query:
+                url += '?' + query
+            headers = {'User-Agent': 'Mozilla/5.0'}
+            for name in ('Accept-Encoding', 'Range', 'Sec-Fetch-Dest', 'Sec-Fetch-Mode'):
+                if self.headers.get(name):
+                    headers[name] = self.headers[name]
+            request = urllib.request.Request(url, headers=headers, method='GET')
+            try:
+                upstream = urllib.request.urlopen(request, timeout=60)
+            except urllib.error.HTTPError as error:
+                upstream = error
+            except (OSError, ValueError):
+                return self.send(502, {'error': 'Larch web game is unavailable'})
+            with upstream:
+                headers = {name: upstream.headers[name] for name in (
+                    'Content-Type', 'Content-Encoding', 'Content-Length', 'Content-Range', 'Accept-Ranges',
+                ) if name in upstream.headers}
+                return self.send_webgame(upstream.code, upstream, headers)
 
         def media_proxy(self, url):
             if url.startswith('/files/'):
@@ -203,6 +306,10 @@ def make_server(preview, port, vendor=VENDOR):
             path = urlparse(self.path).path
             if not self.host_ok() or (path.startswith('/api/lp/') and not self.origin_ok()):
                 return self.send(403, {'error': 'forbidden'})
+            if path.startswith('/webgame/'):
+                return self.send(405, {'error': 'web game files are read-only'})
+            if path == '/api/runtime/web-game-chat':
+                return self.send(503, {'error': 'larch-preview: 網頁遊戲的 AI 聊天在本機無法使用'})
             try:
                 if path == '/api/lp/card':
                     with preview.lock:

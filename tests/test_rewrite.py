@@ -30,6 +30,31 @@ class Localize(unittest.TestCase):
         rewrite.localize_urls(p)
         self.assertEqual(p, before)
 
+    def test_webgame_defaults_and_settings_survive_localization(self):
+        data = {
+            'type': 'plugin', 'pluginId': 'larch-web-game', 'pluginCardId': 'game',
+            'pluginValues': {
+                'entry': 'menu.svg', 'cover': 'menu.svg',
+                'params': '{"cover":"menu.svg"}', 'exits': '[{"id":"a","name":"A"}]',
+            },
+        }
+        project = {'boards': [{'id': 'main', 'nodes': [{'id': 'game', 'data': data}]}]}
+        filled = rewrite.fill_defaults(project)
+        config = filled['settings']['plugins']['larch-web-game']
+        self.assertTrue(config['enabled'])
+        # 不替卡片補 fullscreen：線上播放器同一份程式，沒設就會被一般插件框擋住，預覽要照實呈現
+        self.assertEqual(filled['boards'][0]['nodes'][0]['data'], data)
+        self.assertEqual(rewrite.localize_urls(data)['pluginValues'], {
+            **data['pluginValues'], 'cover': '/files/menu.svg',
+        })
+        data['pluginPresentation'] = 'inline'
+        self.assertEqual(rewrite.fill_defaults(project)['boards'][0]['nodes'][0]['data']['pluginPresentation'],
+                         'inline')
+        project['settings'] = {'plugins': {'larch-web-game': {'enabled': False}}}
+        disabled = rewrite.fill_defaults(project)
+        self.assertFalse(disabled['settings']['plugins']['larch-web-game']['enabled'])
+        self.assertEqual(disabled['boards'][0]['nodes'][0]['data'], data)
+
 class Market(unittest.TestCase):
     def test_wrap_uses_start_board(self):
         w = rewrite.wrap_market(demo())
