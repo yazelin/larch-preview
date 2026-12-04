@@ -79,13 +79,13 @@
 
     <section id="sec-larch" class="lu-card">
       <div class="lu-head"><span class="lu-badge" data-icon="cloud"></span><h2 class="lu-title">Larch 雲端</h2>
-        <p class="lu-desc">先比對雲端與本機差在哪幾張卡，確認了才推。推之前本機會備份；本機產的 liveApiKey 不會推上去。</p></div>
+        <p class="lu-desc">按「推送到 Larch」會先比對雲端與本機差在哪幾張卡，列出來讓你確認才推；跟雲端一樣就不推。推之前本機會備份，本機產的 liveApiKey 不會推上去。</p></div>
       <div class="rows">
         <label class="lu-field"><span class="lu-label">雲端專案 ID</span>
           <input id="pid" class="lu-input" placeholder="project-…" autocomplete="off"></label>
         <div class="actions">
           <button id="diff" class="lu-btn" type="button" data-icon="git-compare">比對</button>
-          <button id="push" class="lu-btn lu-btn--primary" type="button" data-icon="cloud-upload" disabled>推送到 Larch</button>
+          <button id="push" class="lu-btn lu-btn--primary" type="button" data-icon="cloud-upload">推送到 Larch</button>
           <button id="pull" class="lu-btn" type="button" data-icon="cloud-download">從 Larch 拉回本機</button>
         </div>
       </div>
