@@ -9,6 +9,9 @@ import datetime
 import urllib.request
 import urllib.error
 
+from lp import diff as pdiff
+from lp import rewrite
+
 
 def get_api_key(custom_key=None):
     """取得 Larch API 金鑰，優先序：傳入的自訂金鑰 -> 環境變數 -> ~/.config/larch/key。"""
@@ -27,6 +30,14 @@ def get_api_key(custom_key=None):
         except OSError:
             pass
     return None
+
+
+def _etag(header):
+    """Larch 回的是弱 ETag（W/"413"）；If-Match 要的是裡面那個版本號，W/ 與引號都拿掉。"""
+    h = (header or '').strip()
+    if h.startswith('W/'):
+        h = h[2:]
+    return h.strip('"')
 
 
 def backup_file(file_path):
@@ -54,7 +65,7 @@ def fetch_cloud_project(project_id, api_key=None):
     })
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            etag = resp.headers.get('ETag', '').strip('"')
+            etag = _etag(resp.headers.get('ETag', ''))
             rev = resp.headers.get('X-Larch-Revision', '')
             data = json.loads(resp.read().decode('utf-8'))
             return data, etag, rev
@@ -86,7 +97,7 @@ def pull(file_path, project_id, api_key=None):
     }
 
 
-def push(file_path, project_id, api_key=None, summary="從本地 larch-preview 同步"):
+def push(file_path, project_id, api_key=None, summary="從本地 larch-preview 同步", expect_etag=None):
     """將本機專案檔案推送至 Larch 雲端（帶 If-Match 樂觀鎖），發送前自動建立本地備份。"""
     key = get_api_key(api_key)
     if not key:
@@ -96,13 +107,15 @@ def push(file_path, project_id, api_key=None, summary="從本地 larch-preview �
 
     # 1. 先取得目前雲端最新 ETag
     _, etag, _ = fetch_cloud_project(project_id, key)
+    if expect_etag and expect_etag.strip('"') != etag.strip('"'):
+        raise RuntimeError("雲端那份在比對之後又被改過（可能是網頁編輯器或 agent），請重新比對再推送")
 
     # 2. 備份本地檔案
     bak = backup_file(file_path)
 
-    # 3. 讀取本地專案 JSON
+    # 3. 讀取本地專案 JSON（agent API 的 {"project": …} 包裝要拆掉，不然會包兩層）；liveApiKey 是本機編輯器產的，不推上去
     with open(file_path, 'r', encoding='utf-8') as f:
-        local_data = json.load(f)
+        local_data = pdiff.strip_for_push(rewrite.unwrap(json.load(f)))
 
     # 4. 發送 PUT 替換全專案
     url = f"https://larch.ink/api/agent/projects/{project_id}"
@@ -119,7 +132,7 @@ def push(file_path, project_id, api_key=None, summary="從本地 larch-preview �
     })
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            new_etag = resp.headers.get('ETag', '').strip('"')
+            new_etag = _etag(resp.headers.get('ETag', ''))
             new_rev = resp.headers.get('X-Larch-Revision', '')
             res_data = json.loads(resp.read().decode('utf-8'))
             return {
@@ -136,3 +149,13 @@ def push(file_path, project_id, api_key=None, summary="從本地 larch-preview �
         raise RuntimeError(f"推送到 Larch 失敗 ({e.code}): {err_msg}")
     except OSError as e:
         raise RuntimeError(f"連線至 Larch 雲端失敗: {e}")
+
+
+def diff(file_path, project_id, api_key=None):
+    """推送前的比對：雲端那份跟本機這份差在哪。回傳 {diff, lines, etag, revision, title}。"""
+    data, etag, rev = fetch_cloud_project(project_id, api_key)
+    with open(file_path, 'r', encoding='utf-8') as f:
+        local_data = rewrite.unwrap(json.load(f))
+    d = pdiff.compare(rewrite.unwrap(data), local_data)
+    return {"ok": True, "projectId": project_id, "diff": d, "lines": pdiff.summary(d), "etag": etag,
+            "revision": rev, "title": rewrite.unwrap(data).get('name') or project_id}

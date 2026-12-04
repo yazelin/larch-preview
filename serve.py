@@ -22,7 +22,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
-from lp import collab, cloud, feedback, rewrite, studio
+from lp import assets, collab, cloud, config, feedback, imagegen, media, rewrite, studio
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 VENDOR = os.path.join(ROOT, 'vendor', 'larch')
@@ -79,13 +79,43 @@ class Preview:
         self.lock = threading.Lock()
         self.collab = {'epoch': secrets.token_hex(8), 'version': 0, 'receipts': {}, 'own': None}   # /studio 共同編輯，單人本機版
         self.player = studio.PlayerStore()   # /studio 試玩的存檔，只放記憶體
+        self.jobs = imagegen.Jobs(self.dir, self.read_media)   # /studio 的 AI 生圖，轉給 .11
+        self.chunks = media.Chunks(self.dir)                   # /studio 大檔分段上傳
+
+    def read_media(self, url):
+        """編輯器給的素材網址 → 位元組：本機相對路徑、/files/…、/studio/…、data URL、或 Larch／jsDelivr 的網址。"""
+        url = str(url or '')
+        if url.startswith('data:'):
+            return base64.b64decode(url.split(',', 1)[1])
+        if url.startswith('/api/media/proxy?') or url.startswith('/api/media/thumbnail?'):
+            url = parse_qs(urlsplit(url).query).get('url', [''])[0]
+        u = urlparse(url)
+        if u.scheme in ('http', 'https'):
+            if u.hostname in ('127.0.0.1', 'localhost'):
+                url = u.path
+            else:
+                if u.scheme != 'https' or not MEDIA_HOSTS.match(u.hostname or ''):
+                    return None
+                return fetch_media(url)[0]
+        rel = unquote(url.split('?')[0]).lstrip('/')
+        for prefix in ('files/', 'studio/'):
+            rel = rel.removeprefix(prefix)
+        local = safe_join(self.dir, rel)
+        if not local:
+            return None
+        with open(local, 'rb') as f:
+            return f.read()
 
     def load(self):
         with open(self.path, encoding='utf-8') as f:
             return rewrite.fill_defaults(rewrite.unwrap(json.load(f)))
 
+    def served(self):
+        """給瀏覽器的版本：專案資料夾裡有的相對路徑素材改成 /files/<路徑>（RPG 引擎不收相對路徑）。"""
+        return assets.to_served(self.load(), self.dir)
+
     def market(self):
-        project, board, reachable = self.load(), None, True
+        project, board, reachable = self.served(), None, True
         if self.card and not any(n['id'] == self.card for _, n in rewrite.all_nodes(project)):
             # agent 把這張卡拆掉或改名了：退回從頭播，不要把畫面卡在錯誤訊息
             self.notice = f'原本那張卡（{self.card}）不見了，改成從頭播。'
@@ -97,7 +127,7 @@ class Preview:
     def board(self):
         """官方白板頁（/preview/<token>?view=board）跟伺服器要的 GET /api/preview/<token>。
         白板顯示專案本來的樣子，不套跳卡；最外層的 nodes/edges 要補，缺了白板一片空白（2026-09-30 實測）。"""
-        snap = rewrite.wrap_market(player_project(self.load()))['project']
+        snap = rewrite.wrap_market(player_project(self.served()))['project']
         return {'id': 'preview-local', 'projectId': snap['id'], 'permission': 'view', 'snapshot': snap,
                 'updatedAt': datetime.datetime.fromtimestamp(os.stat(self.path).st_mtime, datetime.timezone.utc).isoformat(),
                 'expiresAt': '2099-01-01T00:00:00+00:00', 'comments': []}
@@ -131,7 +161,9 @@ def describe(e):
 
 
 # /api/media/proxy 只替 Larch 自己的素材網址代抓（RPG 引擎的圖都走這支），其他網址一律拒絕
-MEDIA_HOSTS = re.compile(r'^(pub-[0-9a-f]+\.r2\.dev|larch\.ink|[a-z0-9-]+\.larch\.ink)$')
+MEDIA_HOSTS = re.compile(r'^(pub-[0-9a-f]+\.r2\.dev|larch\.ink|[a-z0-9-]+\.larch\.ink|cdn\.jsdelivr\.net|raw\.githubusercontent\.com)$')
+MEDIA_FILE = re.compile(r'\.' + rewrite._MEDIA + r'$', re.I)
+_thumb_cache = {}
 _media_cache = {}   # ponytail: 不設上限的記憶體快取，一次預覽一個專案、素材量有限；真的吃太多記憶體再改 LRU
 
 
@@ -176,6 +208,10 @@ def make_server(preview, port, vendor=VENDOR):
                 pass  # 玩家離開卡片時，瀏覽器可能取消還在下載的檔案
 
         def send(self, code, body, ctype='application/json; charset=utf-8', headers=None):
+            if getattr(self, 'serve_paths', False) and isinstance(body, (dict, list)):
+                # 生圖、上傳回給編輯器的相對路徑也改成 /files/…，跟它載入專案時看到的一樣；
+                # 不然它手上的是 media/ai/x.webp、重新讀到的是 /files/media/ai/x.webp，會當成雲端被改過而一直留復原紀錄
+                body = assets.to_served(body, preview.dir)
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(code)
@@ -193,11 +229,107 @@ def make_server(preview, port, vendor=VENDOR):
             with open(path, 'rb') as f:
                 self.send(200, f.read(), mimetypes.guess_type(path)[0] or 'application/octet-stream')
 
-        def body(self):
+        def body(self, limit=MAX_BODY):
+            return json.loads(self.raw_body(limit) or b'{}')
+
+        def raw_body(self, limit=MAX_BODY):
             n = int(self.headers.get('Content-Length') or 0)
-            if n > MAX_BODY:
+            if n > limit:
                 raise ValueError('內容太大')
-            return json.loads(self.rfile.read(n) or b'{}')
+            return self.rfile.read(n)
+
+        def same_origin(self):
+            """上傳是 multipart、分段是 octet-stream，origin_ok 的 JSON 檢查不適用；只看來源是不是本機這一頁。"""
+            port = self.server.server_address[1]
+            return self.headers.get('Origin') in (None, f'http://127.0.0.1:{port}', f'http://localhost:{port}')
+
+        def studio_post(self, path):
+            """/studio 的生圖、上傳、版本紀錄、配音。有處理就回 True。"""
+            jobs = preview.jobs
+            if path == '/api/akarion/ai/image/jobs':
+                self.send(200, jobs.submit(self.body(60 * 1024 * 1024)))
+            elif re.fullmatch(r'/api/akarion/ai/image/jobs/[^/]+/cancel', path):
+                j = jobs.cancel(path.split('/')[-2])
+                self.send(200, j) if j else self.send(404, {'error': '找不到這個生成工作'})
+            elif re.fullmatch(r'/api/akarion/ai/image/jobs/[^/]+/dismiss', path):
+                jobs.dismiss(path.split('/')[-2])
+                self.send(200, {'ok': True})
+            elif path == '/api/akarion/ai/image':
+                # 舊的同步生圖（AI 助理面板）：送單、等畫完才回
+                b = self.body(60 * 1024 * 1024)
+                j = jobs.submit({**b, 'requestId': None})
+                while j['status'] in ('queued', 'running'):
+                    time.sleep(2)
+                    j = jobs.get(j['id'])
+                if j['status'] != 'completed':
+                    return self.send(502, {'error': j.get('error') or '生圖失敗'}) or True
+                self.send(200, {'image_url': j['image_url'], 'images': [{'url': j['image_url']}]})
+            elif path == '/api/akarion/ai/character-expression':
+                b = self.body(60 * 1024 * 1024)
+                prompt = '表情改成：' + str(b.get('expression') or '') + '。' + str(b.get('prompt') or '')
+                self.send(200, {'url': jobs.sync_edit(b.get('imageUrl'), prompt, b.get('kind') or 'portrait'),
+                                'credits_charged': 0, 'model': 'codex-image (.11)'})
+            elif path == '/api/akarion/ai/remove-background':
+                self.send(200, {'url': jobs.cutout(self.body().get('imageUrl')), 'credits_charged': 0})
+            elif path == '/api/akarion/media':
+                fields = media.parse_multipart(self.headers.get('Content-Type') or '', self.raw_body(media.MAX_FILE + 1024 * 1024))
+                if 'chunked' in fields:
+                    rel = preview.chunks.finish(fields['chunked'][1].decode(), preview.dir)
+                elif 'file' in fields:
+                    rel = media.store(preview.dir, fields['file'][0] or 'file', fields['file'][1])
+                else:
+                    raise ValueError('沒有檔案')
+                self.send(200, media.upload_response(rel))
+            elif path == '/api/akarion/media/chunks':
+                self.send(200, preview.chunks.start(self.body()))
+            elif re.fullmatch(r'/api/account/projects/[^/]+/media/[^/]+/replace', path):
+                fields = media.parse_multipart(self.headers.get('Content-Type') or '', self.raw_body(media.MAX_FILE + 1024 * 1024))
+                if 'chunked' in fields:
+                    fields['file'] = (None, b'')
+                    rel = preview.chunks.finish(fields['chunked'][1].decode(), preview.dir)
+                    res = {'url': rel, 'version': 2, 'replacedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                else:
+                    res = media.replace(preview.dir, preview.load(), unquote(path.split('/')[-2]), fields)
+                self.send(200, res)
+            elif re.fullmatch(r'/api/account/projects/[^/]+/versions', path):
+                v = studio.create_version(preview.path, preview.load().get('id'), self.body().get('label') or '')
+                self.send(200, {**v, 'version': v}, headers={'X-Larch-Revision': str(self.revision())})
+            elif re.fullmatch(r'/api/account/projects/[^/]+/recoveries', path):
+                self.send(200, studio.save_recovery(preview.path, self.body(MAX_BODY * 2)))
+            elif re.fullmatch(r'/api/account/projects/[^/]+/versions/[^/]+/restore', path):
+                with preview.lock:
+                    studio.restore_version(preview.path, unquote(path.split('/')[-2]))
+                    preview.collab['own'] = self.revision()   # 還原是編輯器自己要的，下一次整份存檔不要被當成外部改動擋下
+                self.send(200, {'ok': True, 'revision': self.revision()}, headers={'X-Larch-Revision': str(self.revision())})
+            elif path.startswith('/api/ai/voice') or path == '/api/akarion/ai/video':
+                self.send(501, {'error': '本機版不支援 AI 配音與 AI 影片：請在 larch.ink 上產生，或把音檔、影片放進專案資料夾後用上傳'})
+            else:
+                return False
+            return True
+
+        def studio_get(self, path, query):
+            """/studio 的生圖、版本紀錄、縮圖。有處理就回 True。"""
+            if path == '/api/akarion/ai/image/status':
+                self.send(200, imagegen.status())
+            elif path == '/api/akarion/ai/image/jobs':
+                self.send(200, {'jobs': preview.jobs.list(query.get('purpose', [None])[0])})
+            elif re.fullmatch(r'/api/akarion/ai/image/jobs/[^/]+', path):
+                j = preview.jobs.get(path.rsplit('/', 1)[1])
+                self.send(200, j) if j else self.send(404, {'error': '找不到這個生成工作'})
+            elif re.fullmatch(r'/api/account/projects/[^/]+/versions', path):
+                self.send(200, studio.versions(preview.path, preview.load().get('id')))
+            elif re.fullmatch(r'/api/account/projects/[^/]+/versions/[^/]+', path):
+                data = studio.read_version(preview.path, unquote(path.rsplit('/', 1)[1]))
+                if data is None:
+                    self.send(404, {'error': '找不到這個版本'})
+                else:
+                    self.send(200, data, 'application/json; charset=utf-8',
+                              headers={'Content-Disposition': f'attachment; filename="{quote(path.rsplit("/", 1)[1])}.json"'})
+            elif path == '/api/media/thumbnail':
+                self.thumbnail(query.get('url', [''])[0], query.get('w', ['0'])[0])
+            else:
+                return False
+            return True
 
         def host_ok(self):
             port = self.server.server_address[1]
@@ -235,6 +367,12 @@ def make_server(preview, port, vendor=VENDOR):
                     return self.send(200, feedback.read_all(os.path.join(preview.dir, 'feedback')))
                 # 本機 Studio：官方編輯器（/studio）讀寫本機專案檔，其餘端點回本機假資料（lp/studio.py）
                 if self.from_studio():
+                    self.serve_paths = True
+                    try:
+                        if self.studio_get(path, parse_qs(target.query)):
+                            return
+                    finally:
+                        self.serve_paths = False
                     if path == '/api/account/plugins':
                         proj = preview.load()
                         return self.send(200, studio.plugins(proj.get('project', proj)))
@@ -247,6 +385,13 @@ def make_server(preview, port, vendor=VENDOR):
                         q = parse_qs(urlparse(self.path).query)
                         snap = self.snapshot(q.get('clientId', [''])[0])
                         return self.send(200, snap) if q.get('snapshot') else self.stream_snapshot(snap)
+                if path == '/api/lp/desktop/capabilities':   # 桌面外殼的「推回 Larch」「推素材到 GitHub」選單打開這兩頁
+                    return self.send(200, {'pushLarch': '/shell/tools.html?focus=larch', 'pushGithub': '/shell/tools.html?focus=github'})
+                if path == '/api/lp/tools/info':
+                    proj, cfg = preview.load(), config.load()
+                    return self.send(200, {'projectId': proj.get('id'), 'title': proj.get('name'), 'hasKey': bool(cloud.get_api_key()),
+                                           'image': imagegen.status(), 'github': cfg.get('github') or {},
+                                           'configPath': config.path(), 'projectPath': preview.path})
                 if path == '/api/lp/sync/info':
                     proj = preview.load()
                     return self.send(200, {
@@ -273,7 +418,12 @@ def make_server(preview, port, vendor=VENDOR):
             if path.startswith(('/assets/', '/sfx/')):
                 return self.send_file(safe_join(vendor, path.lstrip('/')))
             if '.' in os.path.basename(path):   # 根目錄的 logo、favicon
-                return self.send_file(safe_join(os.path.join(vendor, 'root'), path.lstrip('/')))
+                found = safe_join(os.path.join(vendor, 'root'), path.lstrip('/'))
+                if not found and MEDIA_FILE.search(path):
+                    # 專案 JSON 裡的相對路徑素材：編輯器在 /studio 底下直接用它當 <img src>，瀏覽器解析成 /<路徑> 或 /studio/<路徑>
+                    rel = path.lstrip('/').removeprefix('studio/')
+                    found = safe_join(preview.dir, rel)
+                return self.send_file(found)
             if path in ('/studio', '/studio/') and not parse_qs(target.query).get('project'):
                 # 本機 Studio 的入口：不用記專案 id，直接帶到目前預覽的這份
                 self.send_response(302)
@@ -281,6 +431,11 @@ def make_server(preview, port, vendor=VENDOR):
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
+            if path == '/studio' or path.startswith('/studio/'):
+                # 編輯器頁多掛一顆「本機工具」：素材抓回本機、推上 GitHub、跟雲端比對與推送
+                with open(os.path.join(vendor, 'index.html'), 'rb') as f:
+                    html = f.read().replace(b'</body>', b'<script src="/shell/studio-tools.js" defer></script></body>', 1)
+                return self.send(200, html, 'text/html; charset=utf-8')
             return self.send_file(os.path.join(vendor, 'index.html'))   # SPA 萬用路由
 
         def webgame(self, path, query):
@@ -322,9 +477,40 @@ def make_server(preview, port, vendor=VENDOR):
                 ) if name in upstream.headers}
                 return self.send_webgame(upstream.code, upstream, headers)
 
+        def thumbnail(self, url, width):
+            """編輯器白板、素材庫要的縮圖：本機檔或代抓遠端，縮到指定寬度轉 WebP；縮不了就回原檔。"""
+            try:
+                w = max(32, min(2048, int(width or 0))) if width else 0
+                key = (url, w)
+                if key not in _thumb_cache:
+                    data = preview.read_media(url)
+                    if data is None:
+                        return self.send(404, {'error': 'not found'})
+                    out, ctype = data, mimetypes.guess_type(url.split('?')[0])[0] or 'application/octet-stream'
+                    if w:
+                        try:
+                            from PIL import Image
+                            import io
+                            im = Image.open(io.BytesIO(data))
+                            if not getattr(im, 'is_animated', False):
+                                im.thumbnail((w, w * 4))
+                                b = io.BytesIO()
+                                im.convert('RGBA' if 'A' in im.getbands() or im.mode == 'P' else 'RGB').save(b, 'WEBP', quality=80)
+                                out, ctype = b.getvalue(), 'image/webp'
+                        except Exception:
+                            pass
+                    _thumb_cache[key] = (out, ctype)
+                return self.send(200, *_thumb_cache[key])
+            except urllib.error.HTTPError as e:
+                return self.send(e.code, {'error': str(e)})
+            except OSError as e:
+                return self.send(502, {'error': str(e)})
+
         def media_proxy(self, url):
             if url.startswith('/files/'):
                 return self.send_file(safe_join(preview.dir, url[len('/files/'):]))
+            if url and not urlparse(url).scheme and not url.startswith('/'):   # 相對路徑：專案資料夾裡的檔
+                return self.send_file(safe_join(preview.dir, unquote(url.split('?')[0]).removeprefix('./')))
             u = urlparse(url)
             if u.scheme != 'https' or not MEDIA_HOSTS.match(u.hostname or ''):
                 return self.send(403, {'error': 'only Larch media URLs'})
@@ -340,7 +526,7 @@ def make_server(preview, port, vendor=VENDOR):
             return os.stat(preview.path).st_mtime_ns // 1_000_000
 
         def send_project(self, code=200):
-            body = json.dumps(preview.load(), ensure_ascii=False).encode('utf-8')
+            body = json.dumps(preview.served(), ensure_ascii=False).encode('utf-8')
             self.send_response(code)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('X-Larch-Revision', str(self.revision()))
@@ -350,7 +536,7 @@ def make_server(preview, port, vendor=VENDOR):
 
         def snapshot(self, client_id):
             c = preview.collab
-            return {'project': preview.load(), 'revision': self.revision(), 'epoch': c['epoch'], 'version': c['version'],
+            return {'project': preview.served(), 'revision': self.revision(), 'epoch': c['epoch'], 'version': c['version'],
                     'editable': True, 'clientId': client_id, 'receipts': dict(c['receipts'])}
 
         def stream_snapshot(self, snap):
@@ -389,6 +575,14 @@ def make_server(preview, port, vendor=VENDOR):
 
         def do_PUT(self):
             path = urlparse(self.path).path
+            m = re.fullmatch(r'/api/akarion/media/chunks/([0-9a-f]{32})', path)
+            if m and self.host_ok() and self.same_origin() and self.from_studio():
+                try:
+                    off = int(parse_qs(urlparse(self.path).query).get('offset', ['0'])[0])
+                    res = preview.chunks.put(m.group(1), off, self.raw_body(media.CHUNK + 1024))
+                    return self.send(409 if res.get('code') else 200, res)
+                except (KeyError, ValueError) as e:
+                    return self.send(400, {'error': str(e)})
             if not self.host_ok() or not self.origin_ok() or not self.from_studio():
                 return self.send(403, {'error': 'forbidden'})
             if path.startswith(('/api/player-saves/', '/api/player-progress/')):
@@ -408,12 +602,29 @@ def make_server(preview, port, vendor=VENDOR):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if not self.host_ok() or (path.startswith(('/api/lp/', '/api/account/')) and not self.origin_ok()):
+            # 換素材是 multipart、還原版本不帶內容，都不是 JSON：這兩支改成只看來源（下面 studio_post 前還會再查 same_origin）
+            not_json = bool(re.fullmatch(r'/api/account/projects/[^/]+/(media/[^/]+/replace|versions/[^/]+/restore)', path))
+            if not self.host_ok() or (path.startswith(('/api/lp/', '/api/account/')) and not not_json and not self.origin_ok()):
                 return self.send(403, {'error': 'forbidden'})
             if path.startswith('/webgame/'):
                 return self.send(405, {'error': 'web game files are read-only'})
             if path == '/api/runtime/web-game-chat':
                 return self.send(503, {'error': 'larch-preview: 網頁遊戲的 AI 聊天在本機無法使用'})
+            if self.from_studio() and not self.same_origin():
+                return self.send(403, {'error': 'forbidden'})
+            if self.from_studio():
+                try:
+                    self.serve_paths = True
+                    if self.studio_post(path):
+                        return
+                except PermissionError as e:
+                    return self.send(503, {'error': str(e)})
+                except (ValueError, KeyError) as e:
+                    return self.send(400, {'error': str(e.args[0]) if e.args else str(e)})
+                except Exception as e:   # .11 連不上之類：給編輯器一句看得懂的話
+                    return self.send(502, {'error': describe(e) if isinstance(e, ValueError) else str(e)})
+                finally:
+                    self.serve_paths = False
             if self.from_studio():
                 if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
                     return self.collab_post()
@@ -444,8 +655,19 @@ def make_server(preview, port, vendor=VENDOR):
                     pid = b.get('projectId') or preview.load().get('id')
                     custom_key = b.get('apiKey')
                     summary = b.get('summary') or '從本地 larch-preview 同步'
-                    res = cloud.push(preview.path, pid, custom_key, summary=summary)
+                    res = cloud.push(preview.path, pid, custom_key, summary=summary, expect_etag=b.get('etag'))
                     return self.send(200, res)
+                if path == '/api/lp/sync/diff':
+                    b = self.body()
+                    pid = b.get('projectId') or preview.load().get('id')
+                    return self.send(200, cloud.diff(preview.path, pid, b.get('apiKey')))
+                if path == '/api/lp/assets/pull':
+                    with preview.lock:
+                        return self.send(200, assets.pull(preview.path, log=lambda *_: None))
+                if path == '/api/lp/assets/publish':
+                    b = self.body()
+                    with preview.lock:
+                        return self.send(200, assets.publish(preview.path, b.get('repo') or None, log=lambda *_: None))
             except (ValueError, KeyError, FileNotFoundError, RuntimeError) as e:
                 return self.send(400, {'error': str(e)})
             return self.send(200, {})

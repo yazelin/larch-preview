@@ -56,7 +56,11 @@ def _apply_one(node, edit, i):
         return node
     new = _apply_one(_MISSING if idx < 0 else arr[idx], edit, i + 1)
     if idx < 0:
-        return node if new is _MISSING else arr + [new]
+        if new is _MISSING:
+            return node
+        # 素材庫新的放最前面：編輯器自己是插在最前面，卻只送 set 不送 order（既有項目相對順序沒變），
+        # 伺服器接在最後的話，編輯器下一次對帳會看到順序不同、當成衝突去留復原紀錄
+        return [new] + arr if path[:1] == ['media'] and i == 1 else arr + [new]
     if new is arr[idx]:
         return node
     out = list(arr)
