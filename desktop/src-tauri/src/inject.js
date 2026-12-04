@@ -1,7 +1,7 @@
 // 桌面外殼注入到主視窗每一頁的程式。官方前端一行不改，只在外面包這幾件事：
 // 1. 上方中央一條 Larch 風格的浮動選單（取代 GTK 原生選單列）：專案名選單、編輯／預覽／白板切換；快捷鍵也在這裡接。
 // 2. 存檔撞到 409（專案檔在編輯器打開後被外部改過）時，在畫面頂端提示，提供重新整理。
-// 3. 把 .zip 拖進視窗就匯入成新專案；其他檔案照常交給編輯器。
+// 3. 把 .zip 拖進視窗就匯入成新專案；其他檔案由外殼讀進來、在原位置重新觸發 drop 交給編輯器（__lslNativeDrop）。
 // 4. /studio 的白板卡片畫出來後回報給外殼（視窗標題、自我測試用）。
 // 圖示是 lucide-static 1.87.0（ISC），跟官方編輯器同一套；樣式數值量自官方畫面，見 shell/larch-ui.css。
 (function () {
@@ -113,6 +113,71 @@
     if (tone === 'info') setTimeout(() => d.remove(), 6000);
   }
   window.__lslBanner = banner;
+
+  // ---------- 訊息視窗（取代外殼的 GTK 原生訊息框：打不開專案、匯入匯出結果） ----------
+  css(`
+    #lsl-notice { width: min(480px, calc(100vw - 32px)); padding: 0; border: 1px solid #e5e5df; border-radius: 22px; background: #fff; color: #161615;
+      box-shadow: 0 38px 110px rgba(10, 10, 8, .34); font-family: ${FONT}; }
+    #lsl-notice::backdrop { background: rgba(40, 40, 36, .38); }
+    #lsl-notice .b { display: grid; grid-template-columns: 34px 1fr; gap: 4px 12px; padding: 22px 24px 8px; }
+    #lsl-notice .i { grid-row: span 2; width: 34px; height: 34px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; background: #111210; color: #fff; }
+    #lsl-notice.is-error .i { background: #fdecea; color: #c4321f; }
+    #lsl-notice h2 { margin: 6px 0 0; font: 800 16px/1.4 ${FONT}; }
+    #lsl-notice p { margin: 0; font: 400 13px/1.7 ${FONT}; color: #33342f; white-space: pre-wrap; word-break: break-word; }
+    #lsl-notice .a { display: flex; justify-content: flex-end; padding: 14px 24px 20px; }
+    #lsl-notice button { height: 38px; padding: 0 16px; border-radius: 10px; border: 1px solid #111210; background: #111210; color: #fff; font: 700 13px/1 ${FONT}; cursor: pointer; }
+    #lsl-notice button:hover { background: #2a2b28; }
+    #lsl-notice button:focus-visible { outline: 3px solid #b9b9ff; outline-offset: 2px; }`);
+  function notice(kind, title, msg) {
+    whenDom(() => {
+      const old = document.getElementById('lsl-notice');
+      if (old) old.remove();
+      const d = document.createElement('dialog');
+      d.id = 'lsl-notice';
+      d.className = kind === 'error' ? 'is-error' : 'is-info';
+      d.innerHTML = '<div class="b"><span class="i">' + ico(kind === 'error' ? 'circle-alert' : 'check', 18) + '</span><h2></h2><p></p></div>'
+        + '<div class="a"><button type="button">知道了</button></div>';
+      d.querySelector('h2').textContent = title;
+      d.querySelector('p').textContent = msg;
+      const close = () => { d.close(); d.remove(); };
+      d.querySelector('button').onclick = close;
+      d.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+      d.addEventListener('keydown', (e) => e.stopPropagation());
+      document.body.appendChild(d);
+      d.showModal();
+      d.querySelector('button').focus();
+    });
+  }
+  window.__lslNotice = notice;
+
+  // ---------- 拖檔進視窗（外殼接到後叫這支，見 lib.rs on_file_drop） ----------
+  // WebKitGTK 自己收外部拖進來的檔案時 dataTransfer.files 是空的，所以由外殼接。
+  // zip：外殼已經自己在匯入，這裡只收掉頁面的「放開就匯入」提示。
+  // 其他檔案：在同一個位置重新觸發 dragenter／dragover／drop，帶真的 File，編輯器照常收。
+  window.__lslNativeDrop = function (d) {
+    const x = d.x || 0, y = d.y || 0;
+    const el = document.elementFromPoint(x, y) || document.body || document.documentElement;
+    const dt = new DataTransfer();
+    for (const f of d.files || []) {
+      const bin = atob(f.b64);
+      const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      dt.items.add(new File([u], f.name, { type: f.type }));
+    }
+    const fire = (type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt }));
+    if (d.zip) {
+      fire('dragleave');
+      window.dispatchEvent(new Event('lsl-drop-done'));
+      banner('正在匯入 ' + d.zip + '…', 'info');
+      return;
+    }
+    if (d.skipped && d.skipped.length) banner('這些檔案太大，沒有放進去（單檔上限 25 MB）：' + d.skipped.join('、'), 'error');
+    if (!dt.files.length) { fire('dragleave'); window.dispatchEvent(new Event('lsl-drop-done')); return; }
+    fire('dragenter');
+    fire('dragover');
+    fire('drop');
+    window.dispatchEvent(new Event('lsl-drop-done'));
+  };
 
   if (local) {
     const origFetch = window.fetch;

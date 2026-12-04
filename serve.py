@@ -108,7 +108,7 @@ class Preview:
 
     def load(self):
         with open(self.path, encoding='utf-8') as f:
-            return rewrite.fill_defaults(rewrite.unwrap(json.load(f)))
+            return rewrite.fill_defaults(rewrite.unwrap(json.load(f)), self.path)
 
     def served(self):
         """給瀏覽器的版本：專案資料夾裡有的相對路徑素材改成 /files/<路徑>（RPG 引擎不收相對路徑）。"""
@@ -675,7 +675,19 @@ def make_server(preview, port, vendor=VENDOR):
         def log_message(self, fmt, *args):
             pass
 
-    return ThreadingHTTPServer(('127.0.0.1', port), H)
+    return QuietServer(('127.0.0.1', port), H)
+
+
+class QuietServer(ThreadingHTTPServer):
+    """瀏覽器關分頁、重新整理、取消下載時連線會被對方切斷，標準函式庫會把整段 traceback 印到終端機。
+    這種斷線是正常的，不印；其他錯誤照舊印出來。"""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def bind(preview, port, tries=20):

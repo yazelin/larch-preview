@@ -165,7 +165,7 @@ def export_static_site(project_input, out_dir, copy_assets=False):
     with open(pj_file, 'r', encoding='utf-8') as f:
         raw_pj = json.load(f)
 
-    project = rewrite.fill_defaults(rewrite.unwrap(raw_pj))
+    project = rewrite.fill_defaults(rewrite.unwrap(raw_pj), pj_file)
     market_data = rewrite.wrap_market(project)
 
     # 將 market_data 中的資產路徑轉為相對路徑 ./assets/

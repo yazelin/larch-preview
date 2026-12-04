@@ -6,6 +6,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import urllib.error
@@ -16,6 +17,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 VENDOR = os.path.join(ROOT, 'vendor', 'larch')
 SFX = ['rain', 'thunder', 'wind', 'waves', 'fire', 'footsteps', 'knock', 'whoosh', 'sting', 'heartbeat', 'chime']
 MAX_WORKERS = 8
+PROGRESS_EVERY = 100   # 每抓幾個檔案印一行進度（桌面程式的同步視窗看得到在動）
 RETRY_WAIT_SECONDS = 120
 MAX_CRAWL_ROUNDS = 4
 REF = re.compile(r'(?:/?assets/|\./)([A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*'
@@ -83,6 +85,7 @@ def crawl(dest, html, tolerate=frozenset()):
     seen, missing, roots = set(), [], set(extract_root_refs(html))
     fatal_404, fatal_other, hashed_404 = [], [], []
     futures = {}
+    fetched = 0
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         while queue or futures:
             while queue and len(futures) < MAX_WORKERS:
@@ -113,6 +116,9 @@ def crawl(dest, html, tolerate=frozenset()):
                     continue
                 with open(os.path.join(dest, 'assets', name), 'wb') as f:
                     f.write(data)
+                fetched += 1
+                if fetched % PROGRESS_EVERY == 0:
+                    print(f'已抓 {fetched} 個檔案…', flush=True)
                 if name.endswith(('.js', '.mjs', '.css')):
                     text = data.decode('utf-8', 'replace')
                     queue.extend(extract_refs(text))
@@ -203,7 +209,52 @@ def output(changed):
             f.write(f'changed={"true" if changed else "false"}\n')
 
 
+def swap(new):
+    """新抓好的換上去：舊的先改名成 .old、新的改名進來、再刪舊的。
+    以前是先刪舊的再改名，中途被打斷（取消、關機）就兩份都沒有。換版途中收到 SIGTERM 會做完才結束。"""
+    global _swapping
+    old = VENDOR + '.old'
+    _swapping = True
+    try:
+        shutil.rmtree(old, ignore_errors=True)
+        if os.path.exists(VENDOR):
+            os.rename(VENDOR, old)
+        os.rename(new, VENDOR)
+    finally:
+        _swapping = False
+    shutil.rmtree(old, ignore_errors=True)
+    if _pending_stop:
+        sys.exit(130)
+
+
+def recover():
+    """上次換版做到一半（vendor/larch 不見、.old 還在）就把舊的放回去；下載到一半的 .new 刪掉。"""
+    old = VENDOR + '.old'
+    if not os.path.exists(VENDOR) and os.path.exists(old):
+        os.rename(old, VENDOR)
+        print('上次更新被打斷，已還原原本的官方前端。')
+
+
+_swapping = False
+_pending_stop = False
+
+
+def on_sigterm(signum, frame):
+    """桌面程式按「取消」送 SIGTERM：下載中就結束（main 會刪掉 .new），換版中先做完。"""
+    global _pending_stop
+    if _swapping:
+        _pending_stop = True
+        return
+    raise Cancelled()
+
+
+class Cancelled(BaseException):
+    pass
+
+
 def main():
+    signal.signal(signal.SIGTERM, on_sigterm)
+    recover()
     ap = argparse.ArgumentParser()
     ap.add_argument('--force', action='store_true')
     a = ap.parse_args()
@@ -222,6 +273,10 @@ def main():
     shutil.rmtree(tmp, ignore_errors=True)
     try:
         ver = crawl_with_retries(tmp, html)
+    except Cancelled:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print('已取消，原本的官方前端沒有動。', flush=True)
+        return 130
     except Exception:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -231,8 +286,7 @@ def main():
         return output(False)
     with open(os.path.join(tmp, 'VERSION'), 'w') as f:
         f.write(ver + '\n')
-    shutil.rmtree(VENDOR, ignore_errors=True)
-    os.rename(tmp, VENDOR)
+    swap(tmp)
     print(f'已更新：{old} → {ver}')
     output(True)
 

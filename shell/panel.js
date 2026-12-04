@@ -304,12 +304,41 @@ function resetForm() {
   $('#fb-error').hidden = true;
 }
 
+// 回饋、雲端視窗開著時把遊戲凍結：播放器藏起來（display: none：WebKitGTK 對 visibility: hidden 的 iframe 照樣重繪，遊戲畫布還會蓋在對話框背景上），換成定格畫面。
+// 桌面程式實測（Xvfb、RPG 地圖）：不凍結時頁面行程 CPU 吃滿一核，回饋備註快速打 50 字只進 9 字。
+let still = null;
+function freeze(image) {
+  if (image) {
+    if (!still) {
+      still = document.createElement('img');
+      still.id = 'player-still';
+      still.alt = '';
+      player.after(still);
+    }
+    still.src = image;
+    still.hidden = false;
+  } else if (still) {
+    still.hidden = true;
+  }
+  document.body.classList.add('frozen');
+  paused = paused.length ? paused : pauseMedia();
+}
+function unfreeze() {
+  document.body.classList.remove('frozen');
+  if (still) still.hidden = true;
+}
+function pauseMedia() {
+  const doc = player.contentDocument;
+  const list = doc ? [...doc.querySelectorAll('audio, video')].filter(m => !m.paused) : [];
+  list.forEach(m => m.pause());
+  return list;
+}
+
 async function openPanel() {
   if (dialog.open) return;
   shot = await grab();
-  const doc = player.contentDocument;
-  paused = doc ? [...doc.querySelectorAll('audio, video')].filter(m => !m.paused) : [];
-  paused.forEach(m => m.pause());
+  paused = pauseMedia();
+  freeze(shot);
   resetForm();
   fillAt(here());
   onAtChange();
@@ -320,6 +349,7 @@ async function openPanel() {
 
 function closePanel() {
   dialog.close();
+  unfreeze();
   paused.forEach(m => m.play().catch(() => {}));
   paused = [];
   player.focus();
@@ -387,7 +417,10 @@ async function back() {
 const syncDialog = $('#sync-dialog');
 
 async function openSync() {
+  if (syncDialog.open) return;
   if (dialog.open) closePanel();
+  // 桌面程式截圖不用授權，跟回饋一樣凍結遊戲；Chrome 截圖要跳授權視窗，雲端視窗不值得，照常開
+  if (desktopCapture) freeze(await grab());
   $('#sync-error').hidden = true;
   $('#sync-status').textContent = '讀取中…';
   syncDialog.showModal();
@@ -409,6 +442,11 @@ async function openSync() {
 
 function closeSync() {
   syncDialog.close();
+  if (document.body.classList.contains('frozen')) {
+    unfreeze();
+    paused.forEach(m => m.play().catch(() => {}));
+    paused = [];
+  }
 }
 
 async function handlePull() {
@@ -418,7 +456,11 @@ async function handlePull() {
     $('#sync-error').hidden = false;
     return;
   }
-  if (!confirm(`確定要從 Larch 雲端拉取專案？\n這將會覆蓋本機專案檔案（動作前會自動建立 .bak 備份）。`)) return;
+  if (!await window.LarchConfirm({
+    title: '從 Larch 雲端拉回本機？',
+    message: '本機的專案檔會被雲端那份蓋掉。蓋之前會自動建立 .bak 備份。',
+    okText: '拉回本機', danger: true,
+  })) return;
 
   const btn = $('#sync-pull-btn');
   btn.disabled = true;
@@ -459,10 +501,23 @@ async function handlePush() {
     const d = await api('/api/lp/sync/diff', { projectId: pid, apiKey: customKey || undefined });
     if (d.error) throw new Error(d.error);
     if (d.diff.same) {
-      banner('內容跟雲端一樣，沒有要推的改動。');
+      // 頁面上方的提示列在雲端視窗的背景底下看不到，改用疊在最上面的訊息視窗
+      await window.LarchAlert({ title: '沒有要推的改動', message: `本機這份跟雲端的「${d.title}」一樣（雲端版本 ${d.revision ?? ''}）。` });
       return;
     }
-    if (!confirm(`要推到 Larch 雲端的改動（${d.title}）：\n\n${d.lines.join('\n')}\n\n確定推送？推之前本機會先備份。`)) return;
+    if (!await window.LarchConfirm({
+      title: '把這些改動推上 Larch 雲端？',
+      message: `雲端的「${d.title}」會被本機這份蓋掉。推之前本機會先備份。`,
+      detail: [
+        `雲端版本 ${d.revision ?? ''}`.trim(),
+        ...d.lines,
+        ...d.diff.boards.flatMap(bd => [
+          ...bd.changed.slice(0, 12).map(n => `　改　${bd.name}／${n.label}（${n.fields.join('、')}）`),
+          ...bd.added.slice(0, 6).map(n => `　新增　${bd.name}／${n.label}`),
+          ...bd.removed.slice(0, 6).map(n => `　刪掉　${bd.name}／${n.label}`),
+        ]),
+      ].join('\n'), okText: '推送', danger: true,
+    })) return;
     btn.querySelector('span').textContent = '推送中…';
     const res = await api('/api/lp/sync/push', { projectId: pid, apiKey: customKey || undefined, etag: d.etag });
     if (res.error) throw new Error(res.error);
@@ -478,6 +533,8 @@ async function handlePush() {
 }
 
 function onKey(e) {
+  // 任何對話框（回饋、雲端、確認視窗）開著時，預覽頁的快捷鍵都不動作；字是要打進欄位的
+  if (document.querySelector('dialog[open]')) return;
   if (e.key === 'ArrowLeft' && !dialog.open && !syncDialog?.open && !(e.ctrlKey || e.metaKey || e.altKey)
       && !e.target.closest?.('input, textarea, select, [contenteditable="true"]')
       && (player.contentDocument?.querySelector('.vn2-text') || customDialogueFrame())) {
@@ -532,7 +589,7 @@ $('#fb-restart').addEventListener('click', async () => { await go(null); closePa
 $('#view-toggle').addEventListener('click', () => setView(!inBoard()));
 if (inBoard()) setView(true);
 $('#jump').addEventListener('change', e => { go(e.target.value || null); e.target.blur(); player.focus(); });
-$('#fb-regrant').addEventListener('click', async () => { captureDenied = false; dialog.close(); shot = await grab(); dialog.showModal(); shotStatus(); });
+$('#fb-regrant').addEventListener('click', async () => { captureDenied = false; dialog.close(); unfreeze(); shot = await grab(); freeze(shot); dialog.showModal(); shotStatus(); });
 dialog.addEventListener('cancel', e => { e.preventDefault(); closePanel(); });
 
 $('#sync-open').addEventListener('click', openSync);
