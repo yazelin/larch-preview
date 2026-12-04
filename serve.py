@@ -22,7 +22,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
-from lp import collab, cloud, feedback, rewrite
+from lp import collab, cloud, feedback, rewrite, studio
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 VENDOR = os.path.join(ROOT, 'vendor', 'larch')
@@ -77,7 +77,8 @@ class Preview:
         self.line = 0          # 從那張卡的第幾句開始（按 ← 回上一句用）
         self.notice = None
         self.lock = threading.Lock()
-        self.collab = {'epoch': secrets.token_hex(8), 'version': 0, 'receipts': {}}   # /studio 共同編輯，單人本機版
+        self.collab = {'epoch': secrets.token_hex(8), 'version': 0, 'receipts': {}, 'own': None}   # /studio 共同編輯，單人本機版
+        self.player = studio.PlayerStore()   # /studio 試玩的存檔，只放記憶體
 
     def load(self):
         with open(self.path, encoding='utf-8') as f:
@@ -130,7 +131,6 @@ def describe(e):
 
 
 # /api/media/proxy 只替 Larch 自己的素材網址代抓（RPG 引擎的圖都走這支），其他網址一律拒絕
-LOCAL_USER = {'id': 'local', 'email': 'local@localhost', 'name': '本機', 'displayName': '本機'}
 MEDIA_HOSTS = re.compile(r'^(pub-[0-9a-f]+\.r2\.dev|larch\.ink|[a-z0-9-]+\.larch\.ink)$')
 _media_cache = {}   # ponytail: 不設上限的記憶體快取，一次預覽一個專案、素材量有限；真的吃太多記憶體再改 LRU
 
@@ -175,11 +175,13 @@ def make_server(preview, port, vendor=VENDOR):
             except (BrokenPipeError, ConnectionResetError):
                 pass  # 玩家離開卡片時，瀏覽器可能取消還在下載的檔案
 
-        def send(self, code, body, ctype='application/json; charset=utf-8'):
+        def send(self, code, body, ctype='application/json; charset=utf-8', headers=None):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(code)
             self.send_header('Content-Type', ctype)
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
@@ -208,6 +210,13 @@ def make_server(preview, port, vendor=VENDOR):
             return (self.headers.get('Content-Type') or '').startswith('application/json') and \
                 origin in (None, f'http://127.0.0.1:{port}', f'http://localhost:{port}')
 
+        def from_studio(self):
+            """本機 Studio 的替身端點只回給 /studio 頁面打的請求。播放器（/、/play/…）照舊拿 404，
+            它靠 404 判斷「沒登入、存檔放瀏覽器」；回了登入狀態它會改走帳號存檔。"""
+            ref = urlparse(self.headers.get('Referer') or '')
+            port = self.server.server_address[1]
+            return ref.netloc in (f'127.0.0.1:{port}', f'localhost:{port}') and ref.path.startswith('/studio')
+
         def do_GET(self):
             if not self.host_ok():
                 return self.send(403, {'error': 'host not allowed'})
@@ -224,17 +233,20 @@ def make_server(preview, port, vendor=VENDOR):
                     return self.send(200, preview.load())
                 if path == '/api/lp/feedback':
                     return self.send(200, feedback.read_all(os.path.join(preview.dir, 'feedback')))
-                # ponytail: 探路版。讓 /studio 編輯器讀寫本機專案檔，只接它開白板要的幾支
-                if path == '/api/auth/session':
-                    return self.send(200, {'user': LOCAL_USER})
-                if path == '/api/public/analytics-config':
-                    return self.send(200, {})
-                if re.fullmatch(r'/api/account/projects/[^/]+', path):
-                    return self.send_project()
-                if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
-                    q = parse_qs(urlparse(self.path).query)
-                    snap = self.snapshot(q.get('clientId', [''])[0])
-                    return self.send(200, snap) if q.get('snapshot') else self.stream_snapshot(snap)
+                # 本機 Studio：官方編輯器（/studio）讀寫本機專案檔，其餘端點回本機假資料（lp/studio.py）
+                if self.from_studio():
+                    if path == '/api/account/plugins':
+                        proj = preview.load()
+                        return self.send(200, studio.plugins(proj.get('project', proj)))
+                    fixed = studio.fixed_get(path) or preview.player.get(path, parse_qs(target.query))
+                    if fixed:
+                        return self.send(*fixed)
+                    if re.fullmatch(r'/api/account/projects/[^/]+', path):
+                        return self.send_project()
+                    if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
+                        q = parse_qs(urlparse(self.path).query)
+                        snap = self.snapshot(q.get('clientId', [''])[0])
+                        return self.send(200, snap) if q.get('snapshot') else self.stream_snapshot(snap)
                 if path == '/api/lp/sync/info':
                     proj = preview.load()
                     return self.send(200, {
@@ -262,6 +274,13 @@ def make_server(preview, port, vendor=VENDOR):
                 return self.send_file(safe_join(vendor, path.lstrip('/')))
             if '.' in os.path.basename(path):   # 根目錄的 logo、favicon
                 return self.send_file(safe_join(os.path.join(vendor, 'root'), path.lstrip('/')))
+            if path in ('/studio', '/studio/') and not parse_qs(target.query).get('project'):
+                # 本機 Studio 的入口：不用記專案 id，直接帶到目前預覽的這份
+                self.send_response(302)
+                self.send_header('Location', '/studio?project=' + quote(str(preview.load().get('id') or ''), safe=''))
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             return self.send_file(os.path.join(vendor, 'index.html'))   # SPA 萬用路由
 
         def webgame(self, path, query):
@@ -358,28 +377,33 @@ def make_server(preview, port, vendor=VENDOR):
                     or (project.get('boards') or [None])[0]
                 if board:   # 頂層 nodes／edges 跟著作用中的白板，舊格式的讀者才不會看到過期內容
                     project['nodes'], project['edges'] = board.get('nodes') or [], board.get('edges') or []
-                tmp = preview.path + '.tmp'
-                with open(tmp, 'w', encoding='utf-8') as f:
-                    json.dump(project, f, ensure_ascii=False, indent=1)
-                os.replace(tmp, preview.path)
+                studio.save_project(preview.path, project)
                 c = preview.collab
+                c['own'] = self.revision()
                 c['version'] += 1
                 if batch.get('clientId'):
                     c['receipts'][batch['clientId']] = max(c['receipts'].get(batch['clientId'], 0), int(batch.get('sequence') or 0))
-                return self.send(200, {'ok': True, 'revision': self.revision(), 'version': c['version'], 'receipts': dict(c['receipts'])})
+                rev = self.revision()   # 編輯器從標頭記版本號，下一次整份 PUT 的 If-Match 用它
+                return self.send(200, {'ok': True, 'revision': rev, 'version': c['version'], 'receipts': dict(c['receipts'])},
+                                 headers={'X-Larch-Revision': str(rev)})
 
         def do_PUT(self):
             path = urlparse(self.path).path
-            if not self.host_ok() or not self.origin_ok() or not re.fullmatch(r'/api/account/projects/[^/]+', path):
+            if not self.host_ok() or not self.origin_ok() or not self.from_studio():
+                return self.send(403, {'error': 'forbidden'})
+            if path.startswith(('/api/player-saves/', '/api/player-progress/')):
+                res = preview.player.put(path, self.body())
+                return self.send(*res) if res else self.send(404, {'error': 'not found'})
+            if not re.fullmatch(r'/api/account/projects/[^/]+', path):
                 return self.send(403, {'error': 'forbidden'})
             with preview.lock:
-                if self.headers.get('If-Match') != str(self.revision()):
+                rev, c = self.revision(), preview.collab
+                # 編輯器的 If-Match 停在它載入時的版本，不會跟著共同編輯的寫入更新。
+                # 檔案最後一次是編輯器自己寫的（c['own'] 等於現在的版本）就接受；被 VS Code、agent 改過才擋。
+                if self.headers.get('If-Match') != str(rev) and c.get('own') != rev:
                     return self.send(409, {'error': '本機專案檔在編輯器載入後被改過（例如 VS Code），請重新整理再改'})
-                project = self.body()
-                tmp = preview.path + '.tmp'
-                with open(tmp, 'w', encoding='utf-8') as f:
-                    json.dump(project, f, ensure_ascii=False, indent=1)
-                os.replace(tmp, preview.path)
+                studio.save_project(preview.path, self.body())
+                c['own'] = self.revision()
                 return self.send_project()
 
         def do_POST(self):
@@ -390,8 +414,12 @@ def make_server(preview, port, vendor=VENDOR):
                 return self.send(405, {'error': 'web game files are read-only'})
             if path == '/api/runtime/web-game-chat':
                 return self.send(503, {'error': 'larch-preview: 網頁遊戲的 AI 聊天在本機無法使用'})
-            if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
-                return self.collab_post()
+            if self.from_studio():
+                if re.fullmatch(r'/api/account/projects/[^/]+/collaboration', path):
+                    return self.collab_post()
+                fixed = studio.fixed_post(path) or preview.player.post(path)
+                if fixed:
+                    return self.send(*fixed)
             try:
                 if path == '/api/lp/card':
                     with preview.lock:

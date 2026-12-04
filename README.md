@@ -48,6 +48,33 @@ python3 serve.py --project <專案id>         # 用 ~/.config/larch/key 抓自�
 - **即時回饋**：按鍵盤 `F` 彈出回饋面板，自動帶入卡片 ID、行數與即時截圖。在 RPG 地圖卡上另外記下目前地圖、主角座標、這次遊玩改過的變數與最近的事件（`rpg` 欄位），因為 RPG 在 sandbox iframe 裡、讀不到畫面上的字。
 - **素材庫（唯讀）**：上方「素材庫」另開一頁，列出角色的立繪與差分、專案的圖片音訊影片，標出每個被卡片用到幾次。只能看，要改請改專案 JSON。
 
+## 本機 Studio
+
+serve.py 開著時，用瀏覽器打開 `http://127.0.0.1:8790/studio`，就是 Larch 官方的編輯器，不用登入，讀寫的是本機那份 project.json。網址會自動帶上專案 id。
+
+- **改了就存進本機檔**：白板拖卡、改台詞、連線、刪卡、角色工坊，都直接寫回 project.json，預覽同時跟著更新。編輯器按「播放」可以試玩，RPG 地圖卡也能玩。
+- **寫入前留備份**：專案資料夾裡的 `.studio-backups/`，十分鐘最多一份，留最近 30 份。
+- **外面改過就不蓋掉**：編輯器開著時，VS Code 或 agent 改了 project.json，編輯器下一次整份存檔會被擋下，避免蓋掉外面的修改。看到存檔失敗就重新整理頁面。
+- **離線**：編輯器的 API 全部由本機回應，不連 larch.ink。圖片、音樂如果放在 R2 或 jsDelivr，斷網時看不到，台詞和白板照樣能改。
+- **插件定義**：專案啟用的插件（例如 RPG 系統），第一次打開時向 larch.ink 的公開端點抓一次，存在 `vendor/larch-plugins/`，之後一天更新一次，斷網就用舊的。
+- **試玩存檔**：放在伺服器記憶體裡，關掉 serve.py 就清空，不會寫進專案檔。
+
+做法：官方前端一行不改，serve.py 只回應編輯器打的那幾支 API。專案讀寫和共同編輯協定在 `serve.py`、`lp/collab.py`，其他端點的本機假資料在 `lp/studio.py`。這些替身只回給 `/studio` 頁面，播放器（`/`、`/play/…`）照舊拿 404，行為不變。
+
+本機用不到的功能：AI 生圖、配音、上傳素材、版本紀錄、分享連結、協作者，這些都在雲端，按下去會失敗。
+
+編輯器存檔時，會照它自己的規則整理專案：補卡片的 `measured` 尺寸和 `type`、在 `settings` 加一組 `liveApiKey`、把插件設定的 JSON 字串換成有空格的格式。內容不變，只是推回 Larch 前用 diff 看會多出這些差異。
+
+Larch 換了前端版本之後（`sync.py` 跑完），跑一次檢查：
+
+```bash
+node tests/test_studio.mjs                                   # 用 fixtures/minimal
+node tests/test_studio.mjs path/to/project.json [卡片id]       # 用自己的專案（會先複製，原檔不動）
+ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖片，RPG 地圖要看圖時用
+```
+
+它會實際操作一遍：打開編輯器、雙擊卡片改一句台詞、按完成、確認專案檔改了、重開頁面台詞還在、按播放進到第一張卡，並列出哪支 API 回了錯誤。
+
 ## 網頁遊戲卡
 
 用新版 Larch 播放器快取開啟下列範例，點過第一句對話就會進入遊戲。選出口 A 或 B，會接到各自的下一張卡。
