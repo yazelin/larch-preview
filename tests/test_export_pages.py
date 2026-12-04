@@ -25,5 +25,14 @@ class TestExportPages(unittest.TestCase):
         self.assertIn('__LARCH_GAME_SITE__', html)
         self.assertIn('window.localStorage', html)
 
+    def test_webgame_assets_link_then_copy(self):
+        project = os.path.join(ROOT, 'fixtures', 'webgame', 'project.json')
+        game = os.path.join(self.tmp, 'webgame', 'localwebgame00001')
+        export_static_site(project, self.tmp)
+        self.assertTrue(os.path.islink(game))
+        export_static_site(project, self.tmp, copy_assets=True)
+        self.assertFalse(os.path.islink(game))
+        self.assertTrue(os.path.isfile(os.path.join(game, 'index.html')))
+
 if __name__ == '__main__':
     unittest.main()

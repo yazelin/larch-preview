@@ -44,6 +44,7 @@ POLYFILL_SCRIPT = """    <script>
           appPath: '/play/market/local',
           origin: window.location.origin,
           host: window.location.host,
+          webGamePath: new URL('./webgame/', window.location.href).pathname,
           larch: 'https://larch.ink'
         };
 
@@ -51,6 +52,12 @@ POLYFILL_SCRIPT = """    <script>
         var origFetch = window.fetch;
         window.fetch = async function(resource, init) {
           var url = typeof resource === 'string' ? resource : (resource && resource.url) || '';
+          if (url === '/api/runtime/web-game-chat') {
+            return new Response(JSON.stringify({ error: 'larch-preview: 網頁遊戲的 AI 聊天在靜態網頁無法使用' }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          }
           if (url.indexOf('/api/marketplace/') !== -1) {
             try {
               var r = await origFetch('./market.json');
@@ -96,22 +103,41 @@ def patch_js_files(assets_dir):
             with open(fpath, 'r', encoding='utf-8') as f:
                 code = f.read()
             # 繞過首頁根路徑比對，使 GitHub Pages 子路徑直接啟動遊戲
-            code = re.sub(
-                r'function Re\(e=(?:window\.)?location\.pathname\)\{return M&&e==="/"\?M\.appPath:e\}',
-                'function Re(e=window.location.pathname){return M?M.appPath:e}',
+            new_code = re.sub(
+                r'function ([A-Za-z0-9_$]+)\(e=(?:window\.)?location\.pathname\)\{return ([A-Za-z0-9_$]+)&&e==="/"\?\2\.appPath:e\}',
+                r'function \1(e=window.location.pathname){return \2?\2.appPath:e}',
                 code
             )
-            with open(fpath, 'w', encoding='utf-8') as f:
-                f.write(code)
+            if new_code != code:
+                with open(fpath, 'w', encoding='utf-8') as f:
+                    f.write(new_code)
+
+        elif fname.startswith('webGameCard-'):
+            with open(fpath, 'r', encoding='utf-8') as f:
+                code = f.read()
+            patched = code.replace('/webgame/${', '${window.__LARCH_GAME_SITE__?.webGamePath??"/webgame/"}${')
+            if patched != code:
+                with open(fpath, 'w', encoding='utf-8') as f:
+                    f.write(patched)
 
         elif fname.startswith('Preview-'):
             with open(fpath, 'r', encoding='utf-8') as f:
                 code = f.read()
-            # 防止選項或文字是物件時拋出 (e || "").replace is not a function
-            target = 'da=n.useCallback(e=>(e||"").replace('
-            repl = 'da=n.useCallback(e=>(typeof e==="string"?e:(e?.text||e?.label||String(e||""))).replace('
-            if target in code:
-                code = code.replace(target, repl)
+            orig = code
+            coerce_expr = '(typeof e==="string"?e:(e?.text||e?.label||String(e||"")))'
+            # 形式 1: useCallback(e=>(e||"").replace(
+            code = re.sub(
+                r'useCallback\(e=>\((e\|\|\"\")\)\.replace\(',
+                r'useCallback(e=>(' + coerce_expr + r'||' + '""' + r').replace(',
+                code
+            )
+            # 形式 2: useCallback(e=><fn>(e||"",<var>).replace(
+            code = re.sub(
+                r'useCallback\(e=>([A-Za-z0-9_$]+)\((e\|\|\"\"),([A-Za-z0-9_$]+)\)\.replace\(',
+                r'useCallback(e=>\1(' + coerce_expr + r'||' + '""' + r',\3).replace(',
+                code
+            )
+            if code != orig:
                 with open(fpath, 'w', encoding='utf-8') as f:
                     f.write(code)
 
@@ -221,7 +247,29 @@ def export_static_site(project_input, out_dir, copy_assets=False):
         mode_str = "實體複製" if copy_assets else "軟連結 (如需 git push 請加 --copy-assets)"
         print(f"✅ 匯入專案素材共 {count} 個檔案 ({mode_str})")
 
+    src_webgame = os.path.join(base_dir, 'webgame')
+    out_webgame = os.path.join(out_dir, 'webgame')
+    if os.path.isdir(src_webgame) and os.path.realpath(src_webgame) != os.path.realpath(out_webgame):
+        os.makedirs(out_webgame, exist_ok=True)
+        for game in os.scandir(src_webgame):
+            if not game.is_dir(follow_symlinks=False) or not rewrite.WEBGAME_ID.fullmatch(game.name):
+                continue
+            dest = os.path.join(out_webgame, game.name)
+            if copy_assets:
+                if os.path.islink(dest):
+                    if os.path.realpath(dest) != os.path.realpath(game.path):
+                        raise ValueError(f'輸出路徑指向另一個資料夾：{dest}')
+                    os.unlink(dest)
+                shutil.copytree(game.path, dest, dirs_exist_ok=True, ignore=ignore_game_links)
+            elif not os.path.lexists(dest):
+                os.symlink(game.path, dest, target_is_directory=True)
+
     print("\n🎉 打包完成！輸出目錄：", out_dir)
+
+
+def ignore_game_links(directory, names):
+    # 匯出整個遊戲資料夾時，只打包該建置實際包含的檔案。
+    return [name for name in names if os.path.islink(os.path.join(directory, name))]
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='打包 Larch 專案為純靜態 GitHub Pages 站點')

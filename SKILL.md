@@ -126,6 +126,15 @@ RPG 用 WASD、方向鍵、q／e，跟預覽的 F（回饋）、B（白板）不
 **如果把 F 或 B 設成 RPG 的按鍵，在預覽裡會被回饋或白板先攔走**，改用上方的按鈕操作。
 RPG 地圖之間靠地圖事件跳轉、不是白板連線，所以跳到地圖卡時不會出現「從起點走不到」的提示。
 
+## 網頁遊戲卡（2026-11 Larch 新卡）
+
+`type: "plugin"`、`pluginId: "larch-web-game"`、`pluginCardId: "game"`，`pluginValues.game` 是遊戲 id。播放器從 `/webgame/<game>/<entry>` 載入：預覽先找專案 JSON 旁的 `webgame/<game>/`，沒有就向 larch.ink 代理已上傳的版本。範例：`fixtures/webgame/`，測試：`node tests/test_webgame.mjs`。
+
+- **卡片要寫 `pluginPresentation: "fullscreen"`**，專案 `settings.plugins["larch-web-game"]` 要 `{"enabled": true}`。沒設全螢幕，播放器（線上也一樣）會在遊戲上蓋一般插件框擋住點擊。預覽不替它補，只在終端機印提醒。
+- 內嵌框 `sandbox="allow-scripts allow-pointer-lock allow-orientation-lock"`：不能下載檔案、不能開新視窗（小遊戲卡、HUD 只有 `allow-scripts`，更少）。
+- 遊戲裡的 AI 聊天（`/api/runtime/web-game-chat`）本機沒有後端，回 503 給遊戲。
+- 格莉奇自己的作品用這種卡（見 glitch-agent 的 docs/作品製作.md）。
+
 ## 做不到的事
 
 - 平台自己的 AI 卡（AI 對話、AI 導演）、雲端存檔、彈幕、登入功能：要打 larch.ink 的 API，本機一律沒有。
@@ -150,4 +159,4 @@ python3 ~/larch-preview/export_pages.py path/to/project.json [輸出目錄] --co
 
 ## 前端快取
 
-`vendor/larch/` 由使用者執行 `python3 ~/larch-preview/sync.py` 自動從 larch.ink 下載快取到本機；日後若官網更新播放器，重新執行 `python3 ~/larch-preview/sync.py` 即可同步最新版。
+`vendor/larch/` 由 `python3 ~/larch-preview/sync.py` 從 larch.ink 下載，官網更新播放器後重跑即可，約 10 分鐘。帶雜湊的檔案抓不到時會重查官網版本：版本沒變代表官網自己也缺（2026-11-27 第五屆活動頁的 FifthChallengePage 就是），照常更新只警告；版本變了代表同步途中官網發版，不更新，再跑一次。
