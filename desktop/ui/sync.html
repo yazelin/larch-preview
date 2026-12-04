@@ -49,6 +49,9 @@ listen('sync-log', (e) => {
 });
 listen('sync-done', (e) => {
   running = false;
+  if (e.payload.code === 0 && !e.payload.cancelled && e.payload.first) {
+    setTimeout(() => window.__TAURI__.window.getCurrentWindow().close(), 2000);
+  }
   cancel.hidden = true;
   const ok = e.payload.code === 0 && !e.payload.cancelled;
   const tone = ok ? 'ok' : e.payload.cancelled ? 'warn' : 'danger';
@@ -56,6 +59,8 @@ listen('sync-done', (e) => {
   state.querySelector('[data-icon]').innerHTML = window.LarchIcons.icon(ok ? 'check' : 'circle-alert', 17);
   document.getElementById('state-text').textContent = e.payload.cancelled
     ? '已取消。本機原本的官方前端沒有動，下次再按「更新官方前端」會重新下載。'
+    : ok && e.payload.first
+      ? '官方前端下載好了，可以開始開專案。這個視窗兩秒後自動關閉。'
     : ok
       ? '同步完成。回主視窗按「重新整理」（Ctrl+R）載入新版。'
       : e.payload.code === 3

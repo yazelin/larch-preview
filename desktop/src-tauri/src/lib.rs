@@ -668,6 +668,7 @@ fn start_sync(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(800));
         let st = app.state::<AppState>();
         st.sync_cancelled.store(false, Ordering::SeqCst);
+        let first = !vendor_ok();   // 第一次下載（本來沒有官方前端）：完成後不用重新整理，同步視窗自己關
         let code = run_sync(&app);
         let cancelled = st.sync_cancelled.swap(false, Ordering::SeqCst);
         // Windows 沒有 SIGTERM，取消是直接結束 sync.py，它來不及刪下載到一半的 larch.new，這裡代刪。
@@ -677,7 +678,7 @@ fn start_sync(app: &AppHandle) {
             let _ = std::fs::remove_dir_all(vendor_dir().join("larch.new"));
         }
         st.syncing.store(false, Ordering::SeqCst);
-        let _ = app.emit("sync-done", json!({ "code": code, "cancelled": cancelled, "vendorOk": vendor_ok() }));
+        let _ = app.emit("sync-done", json!({ "code": code, "cancelled": cancelled, "vendorOk": vendor_ok(), "first": first }));
     });
 }
 

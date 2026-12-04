@@ -143,11 +143,15 @@ let app = await launch({ LARCH_PROJECTS_DIR: projects });
   const sync = await findPage(app.browser, (u) => u.includes('sync.html'), 40_000);
   const already = fs.existsSync(path.join(DATA_DIR, 'vendor', 'larch', 'index.html'));
   if (sync) {
-    const state = await waitText(sync, '#state-text', (t) => /同步完成|失敗|連不上/.test(t), 25 * 60_000);
-    await sync.screenshot({ path: path.join(OUT, 'a1-sync-done.png') });
+    const state = await waitText(sync, '#state-text', (t) => /同步完成|下載好了|失敗|連不上/.test(t), 25 * 60_000);
+    await sync.screenshot({ path: path.join(OUT, 'a1-sync-done.png') }).catch(() => {});
+    const log = (await sync.locator('#log').innerText().catch(() => '')).slice(-400);
     const ok = fs.existsSync(path.join(DATA_DIR, 'vendor', 'larch', 'index.html'));
-    step('自動下載完成，官方前端在使用者資料夾', !!state && state.includes('同步完成') && ok,
-      { state, vendor: path.join(DATA_DIR, 'vendor', 'larch'), log: (await sync.locator('#log').innerText()).slice(-400) });
+    step('自動下載完成，官方前端在使用者資料夾', !!state && state.includes('下載好了') && ok,
+      { state, vendor: path.join(DATA_DIR, 'vendor', 'larch'), log });
+    let closed = false;
+    for (let i = 0; i < 20 && !closed; i++) { await sleep(500); closed = sync.isClosed(); }
+    step('第一次下載完成，同步視窗自己關掉', closed);
   } else {
     step('自動下載完成，官方前端在使用者資料夾', already, { note: '沒有開下載視窗', already });
   }
