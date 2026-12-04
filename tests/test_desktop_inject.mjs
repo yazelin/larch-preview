@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const INJECT = readFileSync(new URL('../desktop/src-tauri/src/inject.js', import.meta.url), 'utf8');
+const FRAME_KEYS = readFileSync(new URL('../desktop/src-tauri/src/frame-keys.js', import.meta.url), 'utf8');
 const ORIGIN = 'http://127.0.0.1:47999';
 const MOCK = `window.__calls = [];
 window.__TAURI_INTERNALS__ = { invoke: (cmd, args, opts) => { window.__calls.push({ cmd, args: args instanceof Uint8Array ? { bytes: args.length } : args, opts });
@@ -31,6 +32,7 @@ await page.route(`${ORIGIN}/**`, (route) => {
 });
 await page.addInitScript(MOCK);
 await page.addInitScript(INJECT);
+await page.addInitScript(FRAME_KEYS);   // Playwright 的 init script 每個 frame 都跑，跟外殼的 for_all_frames 一樣
 await page.goto(`${ORIGIN}/studio`);
 
 let failed = 0;
@@ -136,12 +138,12 @@ await page.locator('#lsl-lib .close').click();
 check('關閉鈕關掉素材庫', await page.locator('#lsl-lib').count() === 0);
 check('預覽頁切換不經過外殼重新載入', (await actions()).length === 0, await actions());
 // 焦點在 iframe 裡（預覽頁的遊戲）時快捷鍵照樣有效
-await page.evaluate(() => { const f = document.createElement('iframe'); f.id = 'game'; f.srcdoc = '<input id=k>'; document.body.appendChild(f); });
-await page.waitForTimeout(1200);
+await page.evaluate(() => { const f = document.createElement('iframe'); f.id = 'game'; f.srcdoc = '<input id=k><script>addEventListener("keydown", e => e.stopImmediatePropagation(), true)<\/script>'; document.body.appendChild(f); });
+await page.waitForTimeout(300);
 await page.frameLocator('#game').locator('#k').focus();
 await page.keyboard.press('Control+Q');
 await page.waitForTimeout(100);
-check('焦點在 iframe 裡按 Ctrl+Q 也會結束', JSON.stringify(await actions()) === '["quit"]', await actions());
+check('焦點在 iframe 裡、遊戲自己攔按鍵時，按 Ctrl+Q 也會結束', JSON.stringify(await actions()) === '["quit"]', await actions());
 
 await browser.close();
 console.log(failed ? `${failed} 項失敗` : '全部通過');

@@ -3,6 +3,7 @@
 const COMMANDS: &[&str] = &[
     "env_info", "open_path", "pick_open", "new_project", "download_project", "import_zip_path",
     "import_zip_bytes", "remove_recent", "run_sync_cmd", "menu_action", "page_report",
+    "capture_view",
 ];
 
 fn main() {

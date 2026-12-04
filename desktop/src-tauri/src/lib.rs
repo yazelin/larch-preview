@@ -17,6 +17,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 const INJECT: &str = include_str!("inject.js");
+const FRAME_KEYS: &str = include_str!("frame-keys.js");
+const SELFTEST_CAPTURE: &str = include_str!("selftest-capture.js");
 const APP_TITLE: &str = "Larch 本機工作室";
 const MAX_RECENT: usize = 12;
 
@@ -662,10 +664,47 @@ async fn menu_action(app: AppHandle, id: String) {
 #[tauri::command]
 async fn page_report(app: AppHandle, kind: String, data: Value) {
     eprintln!("[page] {kind} {data}");
-    if kind == "studio" {
+    if matches!(kind.as_str(), "studio" | "boot" | "capture") {
         if let Some(tx) = app.state::<AppState>().selftest.lock().unwrap().as_ref() {
-            let _ = tx.send(data);
+            let _ = tx.send(json!({ "kind": kind, "data": data }));
         }
+    }
+}
+
+// ---------- 回饋截圖 ----------
+// 回饋要附「現在畫面長怎樣」給 AI 看。WebKitGTK 的 getDisplayMedia 不會回應，改請 WebKit 把主視窗目前看得到的範圍畫成圖：
+// 含 iframe 裡的播放器、白板與 RPG 的 WebGL canvas（實測見 README）。回傳 PNG 原始位元組，頁面自己轉 data URL。
+#[tauri::command]
+async fn capture_view(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    let win = main_window(&app).ok_or("找不到主視窗")?;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<u8>, String>>();
+    #[cfg(target_os = "linux")]
+    win.with_webview(move |wv| {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        wv.inner().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, None::<&webkit2gtk::gio::Cancellable>, move |res| {
+            let png = res.map_err(|e| format!("WebKit 截圖失敗：{e}")).and_then(|surface| {
+                let img = cairo::ImageSurface::try_from(surface).map_err(|_| "截到的不是點陣圖".to_string())?;
+                let mut buf = Vec::new();
+                img.write_to_png(&mut buf).map_err(|e| format!("轉 PNG 失敗：{e}"))?;
+                Ok(buf)
+            });
+            let _ = tx.send(png);
+        });
+    })
+    .map_err(|e| format!("拿不到畫面：{e}"))?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (win, &tx);
+        return Err("這個平台還不支援截圖".into());
+    }
+    #[allow(unreachable_code)]
+    let got = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(6)))
+        .await
+        .map_err(|e| e.to_string())?;
+    match got {
+        Ok(Ok(png)) => Ok(tauri::ipc::Response::new(png)),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("截圖逾時（6 秒）".into()),
     }
 }
 
@@ -686,7 +725,7 @@ fn selftest(app: AppHandle, a: PathBuf, b: PathBuf) {
         ok &= pass;
         println!("{}", json!({ "step": name, "pass": pass, "detail": detail }));
     };
-    let wait_studio = |rx: &mpsc::Receiver<Value>| rx.recv_timeout(Duration::from_secs(120)).ok();
+    let wait_studio = |rx: &mpsc::Receiver<Value>| wait_kind(rx, "studio", |_| true, 120);
 
     // 1. 開 A
     let r = open_project(&app, &a);
@@ -741,6 +780,31 @@ fn selftest(app: AppHandle, a: PathBuf, b: PathBuf) {
     step("匯出 zip 再匯入，打開匯入的專案", ex.is_ok() && nodes > 0 && under_root,
          json!({ "export": ex.err(), "import": im.err(), "nodes": nodes, "current": cur }));
 
+    // 6. 回饋截圖：在匯入的那份（暫存資料夾）切到預覽、按回饋送出，讀回存下的 PNG 驗內容
+    let fb_dir = cur.as_ref().and_then(|p| p.parent()).map(|d| d.join("feedback"));
+    let before: Vec<PathBuf> = fb_dir.as_ref().map(|d| list_png(d)).unwrap_or_default();
+    while rx.try_recv().is_ok() {}
+    handle_menu(&app, "view_play");
+    let booted = wait_kind(&rx, "boot", |d| d["url"].as_str().map(|u| u.trim_end_matches('/').ends_with(&format!(":{}", current_port(&app).unwrap_or(0)))).unwrap_or(false), 60);
+    let scenario = std::env::var("LSL_SELFTEST_SCENARIO").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let driver = SELFTEST_CAPTURE.replace("/*SCENARIO*/", &format!("await (async () => {{ {scenario}\n }})();"));
+    if booted.is_some() {
+        if let Some(w) = main_window(&app) { let _ = w.eval(&driver); }
+    }
+    let rep = wait_kind(&rx, "capture", |_| true, 180);
+    let shot = fb_dir.as_ref().and_then(|d| list_png(d).into_iter().find(|p| !before.contains(p)));
+    let check = shot.as_ref().map(|p| png_check(p));
+    let (w, h, colors, bar_white, dlg_white) = check.clone().flatten().unwrap_or((0, 0, 0, 1.0, 1.0));
+    if let (Some(p), Ok(out)) = (&shot, std::env::var("LSL_SELFTEST_SHOT_OUT")) {
+        let _ = std::fs::create_dir_all(&out);
+        let _ = std::fs::copy(p, Path::new(&out).join(p.file_name().unwrap_or_default()));
+    }
+    let status = rep.as_ref().and_then(|v| v["status"].as_str()).unwrap_or("").to_string();
+    step("回饋截圖：送出後存下 PNG，不是一片空白，沒截到浮動列與回饋視窗",
+         rep.as_ref().map(|v| v["ok"] == true).unwrap_or(false) && status == "已附截圖" && w >= 600 && h >= 400 && colors >= 8
+             && bar_white < 0.5 && dlg_white < 0.8,
+         json!({ "report": rep, "png": shot, "width": w, "height": h, "colors": colors, "barWhite": bar_white, "dialogWhite": dlg_white }));
+
     let last_pid = current_pid(&app);
     println!("{}", json!({ "selftest": if ok { "pass" } else { "fail" }, "lastServePid": last_pid }));
     stop_serve(&app);
@@ -749,6 +813,58 @@ fn selftest(app: AppHandle, a: PathBuf, b: PathBuf) {
     }
     app.exit(if ok { 0 } else { 1 });
 }
+
+/// 等某一種頁面回報（studio、boot、capture），其他種類略過；逾時回 None
+fn wait_kind(rx: &mpsc::Receiver<Value>, kind: &str, ok: impl Fn(&Value) -> bool, secs: u64) -> Option<Value> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(v) if v["kind"] == kind && ok(&v["data"]) => return Some(v["data"].clone()),
+            Ok(_) => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn list_png(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).map(|it| it.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "png").unwrap_or(false)).collect()).unwrap_or_default()
+}
+
+/// 讀 PNG：回傳寬、高、抽樣格點裡有幾種不同顏色（一片空白或全黑只會有一兩種），
+/// 以及浮動列位置（上方中央）、回饋視窗位置（正中央）近白色的比例：截圖時兩者都該藏起來
+#[cfg(target_os = "linux")]
+fn png_check(p: &Path) -> Option<(i32, i32, usize, f64, f64)> {
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut img = cairo::ImageSurface::create_from_png(&mut f).ok()?;
+    let (w, h, stride) = (img.width(), img.height(), img.stride());
+    let data = img.data().ok()?;
+    let mut seen = std::collections::HashSet::new();
+    for gy in 0..40 {
+        for gx in 0..60 {
+            let (x, y) = (gx * w / 60, gy * h / 40);
+            let i = (y * stride + x * 4) as usize;
+            if i + 3 < data.len() { seen.insert([data[i] >> 3, data[i + 1] >> 3, data[i + 2] >> 3]); }
+        }
+    }
+    let white = |x0: i32, x1: i32, y0: i32, y1: i32| {
+        let (mut n, mut wn) = (0usize, 0usize);
+        for y in (y0..y1).step_by(4) {
+            for x in (x0..x1).step_by(4) {
+                let i = (y * stride + x * 4) as usize;
+                if i + 3 >= data.len() { continue; }
+                n += 1;
+                if data[i] > 235 && data[i + 1] > 235 && data[i + 2] > 235 { wn += 1; }
+            }
+        }
+        if n == 0 { 0.0 } else { wn as f64 / n as f64 }
+    };
+    let bar = white(w * 3 / 10, w * 7 / 10, 22, 54.min(h));
+    let dlg = white(w * 7 / 20, w * 13 / 20, h / 5, h * 4 / 5);
+    Some((w, h, seen.len(), bar, dlg))
+}
+#[cfg(not(target_os = "linux"))]
+fn png_check(_p: &Path) -> Option<(i32, i32, usize, f64, f64)> { None }
 
 // ---------- 進入點 ----------
 
@@ -775,7 +891,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             env_info, open_path, pick_open, new_project, download_project, import_zip_path,
-            import_zip_bytes, remove_recent, run_sync_cmd, menu_action, page_report
+            import_zip_bytes, remove_recent, run_sync_cmd, menu_action, page_report, capture_view
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -786,6 +902,7 @@ pub fn run() {
                 // 拖放交給網頁：編輯器自己收圖片，zip 由注入的程式攔下來匯入
                 .disable_drag_drop_handler()
                 .initialization_script(INJECT)
+                .initialization_script_for_all_frames(FRAME_KEYS)
                 .on_page_load(|_w, p| eprintln!("[load] {:?} {}", p.event(), p.url()))
                 .build()?;
             if let Some((a, b)) = selftest_args.clone() {

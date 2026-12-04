@@ -5,7 +5,7 @@
 // 4. /studio 的白板卡片畫出來後回報給外殼（視窗標題、自我測試用）。
 // 圖示是 lucide-static 1.87.0（ISC），跟官方編輯器同一套；樣式數值量自官方畫面，見 shell/larch-ui.css。
 (function () {
-  if (window.__lslInjected) return;
+  if (window.__lslInjected || window.top !== window) return;   // 只管最外層；iframe 的快捷鍵由 frame-keys.js 轉送
   window.__lslInjected = true;
   const local = location.protocol === 'http:' && location.hostname === '127.0.0.1';
   const launcher = !local && /^(tauri:|https?:\/\/tauri\.localhost)/.test(location.href);
@@ -48,19 +48,14 @@
     }
   };
   window.addEventListener('keydown', onKey, true);
-  // 焦點在同源 iframe 裡（預覽頁的遊戲、本機工具、素材庫）時，按鍵不會傳到外層：每個 iframe 也掛一份。外殼只把這支注入最外層
-  const hookFrames = (doc, depth) => {
-    if (!doc || depth > 3) return;
-    for (const f of doc.querySelectorAll('iframe')) {
-      try {
-        const w = f.contentWindow;
-        if (!w || !w.document) continue;
-        if (!w.__lslKeys) { w.__lslKeys = true; w.addEventListener('keydown', onKey, true); }
-        hookFrames(w.document, depth + 1);
-      } catch (_) { /* 跨來源的 iframe 碰不到，略過 */ }
-    }
-  };
-  setInterval(() => hookFrames(document, 0), 500);
+  // 焦點在 iframe 裡時，frame-keys.js（注入每個 frame）把快捷鍵轉過來；只收同源 frame 送的
+  const KEY_IDS = new Set(KEYS.map((k) => k[1]));
+  window.addEventListener('message', (e) => {
+    const id = e.data && e.data.lslKey;
+    if (!id || !KEY_IDS.has(id) || e.origin !== location.origin) return;
+    if (launcher && /^view_/.test(id)) return;
+    action(id);
+  });
 
   // 注入時機在頁面最前面，document 可能還沒有任何元素：要動 DOM 的事都排到 DOM 好了再做
   function whenDom(fn) {
@@ -174,6 +169,8 @@
   css(`
     html.lsl-desktop #lp-tools-button { display: none !important; }
     html.lsl-desktop #controls { display: none !important; }
+    /* 回饋截圖的那一瞬間（預覽外框在 body 加 grabbing）把浮動列與提示藏起來，截到的只有作品畫面 */
+    body.grabbing #lsl-bar, body.grabbing #lsl-banner, body.grabbing #lsl-menu { visibility: hidden !important; }
     html.lsl-desktop.lsl-board body { background: #f5f5f2 !important; }
     html.lsl-desktop.lsl-board #player { top: 68px !important; height: calc(100% - 68px) !important; }
     #lsl-bar .jump { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 2px 0 10px; border-radius: 10px; color: #666760; cursor: pointer; }
