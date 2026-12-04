@@ -18,9 +18,14 @@ html, body { margin: 0; height: 100%; background: #0b0b0a; color: var(--lu-ink);
 #view-toggle[aria-pressed="true"] { background: var(--lu-black); color: #fff; }
 #view-toggle[aria-pressed="true"] .lu-ico { color: #fff; }
 body.grabbing #controls, body.grabbing #banner { visibility: hidden; }
+/* 桌面程式：上方浮動列已經有這些功能（inject.js 把跳卡選單搬過去），預覽頁自己的工具列收起來，只留一條 */
+html.lsl-desktop #controls { display: none !important; }
 
 /* 對話框：官方設定視窗的白底大圓角 */
-dialog#fb, dialog#sync-dialog { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 22px; }
+/* 標題列與底下按鈕固定，中間捲動：矮視窗（800 高）也看得到標題與送出鈕 */
+dialog#fb, dialog#sync-dialog { width: min(560px, calc(100% - 32px)); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; padding: 0 22px; }
+#fb-form > .dlg-head, #sync-form > .dlg-head { position: sticky; top: 0; z-index: 2; margin: 0 -22px; padding: 18px 22px 14px; background: #fff; border-bottom: 1px solid var(--lu-line); }
+#fb-form > footer, #sync-form > footer { position: sticky; bottom: 0; z-index: 2; margin: 0 -22px; padding: 14px 22px 18px !important; background: #fff; }
 dialog#fb::backdrop, dialog#sync-dialog::backdrop { background: rgba(40, 40, 36, .45); }
 #fb-form, #sync-form { display: grid; gap: 14px; }
 .dlg-head { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; }
@@ -28,8 +33,8 @@ dialog#fb::backdrop, dialog#sync-dialog::backdrop { background: rgba(40, 40, 36,
 .dlg-head strong { display: block; font: 800 16px/1.3 var(--lu-font); }
 .dlg-head .lu-help { display: block; }
 #fb-form footer, #sync-form footer, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-#fb-form footer { justify-content: flex-end; padding-top: 4px; border-top: 1px solid var(--lu-line); margin-top: 2px; padding-top: 14px; }
-#sync-form footer { border-top: 1px solid var(--lu-line); padding-top: 14px; }
+#fb-form footer { justify-content: flex-end; border-top: 1px solid var(--lu-line); }
+#sync-form footer { border-top: 1px solid var(--lu-line); }
 #sync-form footer .grow { flex: 1; }
 #fb-staging { display: flex; flex-wrap: wrap; gap: 6px; }
 #fb-staging .lu-check { position: relative; }

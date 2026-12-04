@@ -34,7 +34,8 @@
     .char-head span { font-size: 12px; color: var(--lu-muted); }
     #filter { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
     .muted { color: var(--lu-muted); font-size: 12px; }
-  </style>
+    .broken { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 100%; color: var(--lu-muted); font: 700 12px/1.4 var(--lu-font); background: var(--lu-soft); }
+</style>
 </head>
 <body class="lu">
   <header class="top">
@@ -59,6 +60,19 @@
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     const usedText = n => n ? `<span class="lu-tag lu-tag--ok">用到 ${n} 次</span>` : '<span class="lu-tag lu-tag--warn">沒用到</span>';
     let kind = 'all', lib = null, mtime = null;
+    // 圖載不到（離線、網址失效）就換成一塊說明，不要只剩瀏覽器的破圖與檔名
+    document.addEventListener('error', e => {
+      const img = e.target;
+      if (img.tagName !== 'IMG' || img.dataset.failed) return;
+      img.dataset.failed = '1';
+      const box = document.createElement('span');
+      box.className = 'broken';
+      box.title = img.src;
+      box.innerHTML = window.LarchIcons.icon('image-off', 22) + '<span>' + (/^https?:/.test(img.getAttribute('src')) && !img.src.startsWith(location.origin) ? '連不到雲端素材' : '找不到檔案') + '</span>';
+      img.replaceWith(box);
+    }, true);
+    // 桌面程式把素材庫開成浮層時，Esc 關掉
+    if (parent !== window) addEventListener('keydown', e => { if (e.key === 'Escape') parent.postMessage({ type: 'lp-library:close' }, location.origin); });
 
     function thumb(m) {
       if (m.type === 'audio') return `<audio controls preload="none" src="${esc(m.src)}"></audio>`;

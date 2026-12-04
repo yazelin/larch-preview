@@ -427,7 +427,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
             let _ = navigate(app, "/");
         }
         "view_board" => {
-            let _ = navigate(app, "/preview/local?view=board");
+            let _ = navigate(app, "/?view=board");
         }
         "reload" => {
             if let Some(w) = main_window(app) {
@@ -723,7 +723,7 @@ fn selftest(app: AppHandle, a: PathBuf, b: PathBuf) {
 
     // 4. 檢視切換：預覽播放、白板的網址回 200
     let port = current_port(&app).unwrap_or(0);
-    for (name, route) in [("預覽播放頁回 200", "/"), ("白板頁回 200", "/preview/local?view=board")] {
+    for (name, route) in [("預覽播放頁回 200", "/"), ("白板頁回 200", "/preview/local?view=board"), ("預覽外框的白板回 200", "/?view=board")] {
         let code = ureq::get(&format!("http://127.0.0.1:{port}{route}")).timeout(Duration::from_secs(10)).call()
             .map(|r| r.status()).unwrap_or(0);
         step(name, code == 200, json!({ "status": code }));

@@ -137,7 +137,7 @@ ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖�
 ```bash
 cd ~/larch-preview/desktop/src-tauri
 cargo tauri build                    # 需要 Rust、tauri-cli 2、libwebkit2gtk-4.1-dev
-sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.1_amd64.deb
+sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.2_amd64.deb
 ```
 
 裝好後應用程式選單有「Larch 本機工作室」，也可以在終端機打 `larch-studio-local`，或直接帶專案路徑 `larch-studio-local path/to/project.json`。不想安裝就跑 `target/release/bundle/appimage/` 裡的 AppImage。
@@ -148,8 +148,10 @@ sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.1_amd64.deb
 - **拖放 zip 匯入**：把專案 zip 拖進視窗（專案清單或編輯器畫面都可以），就解開成新專案並打開。拖進圖片等其他檔案時照常交給編輯器。
 - **匯出 zip**：專案選單的「匯出 zip」把專案資料夾打包，不含 `.studio-backups/`、`feedback/` 和 `.bak` 備份檔。
 - **切換專案**：專案選單的「最近開啟」或專案清單（Ctrl+Shift+O）。切換時先停掉舊的 serve.py 再開新的。同一個專案每次用同一個埠（由路徑算出，20000 到 28999），編輯器存在瀏覽器裡的偏好與草稿才不會每次歸零。
-- **上方浮動列**：視窗沒有傳統選單列，改成畫面上方中央一條跟官方工具列同樣式的浮動列，在編輯器裡會自動擺在官方左上工具列與右上播放鈕之間，視窗窄時收成只剩圖示。左邊是專案名稱，點開是專案選單（專案清單、開啟專案、最近開啟、匯出 zip、在檔案管理員顯示、推回 Larch、推素材到 GitHub、更新官方前端、重新整理、開發者工具、結束），方向鍵可以移動、Esc 關掉；右邊是編輯、預覽、白板三顆切換鈕，在編輯器裡還有「本機工具」。
-- **快捷鍵**：編輯器 Ctrl+1、預覽播放 Ctrl+2、白板唯讀 Ctrl+3、專案清單 Ctrl+Shift+O、開啟專案 Ctrl+O、重新整理 Ctrl+R、開發者工具 F12、結束 Ctrl+Q。
+- **上方浮動列**：視窗沒有傳統選單列，改成畫面上方中央一條跟官方工具列同樣式的浮動列，在編輯器裡會自動擺在官方左上工具列與右上播放鈕之間，視窗窄時收成只剩圖示。左邊是專案名稱，點開是專案選單（專案清單、開啟專案、最近開啟、匯出 zip、在檔案管理員顯示、推回 Larch、推素材到 GitHub、更新官方前端、重新整理、開發者工具、結束），方向鍵可以移動、Esc 關掉；右邊是編輯、預覽、白板三顆切換鈕，在編輯器裡還有「本機工具」。在預覽與白板，預覽頁自己的工具列收起來，回饋、素材庫、雲端同步、跳到哪張卡都搬進這一條；素材庫開成浮層，Esc 或右上角關閉鈕關掉。白板頁的播放器會往下讓出浮動列的高度。按鈕看得到字時不跳提示，視窗窄到只剩圖示才有。
+- **快捷鍵**：編輯器 Ctrl+1、預覽播放 Ctrl+2、白板唯讀 Ctrl+3、專案清單 Ctrl+Shift+O、開啟專案 Ctrl+O、重新整理 Ctrl+R、開發者工具 F12、結束 Ctrl+Q。焦點在遊戲畫面、本機工具或素材庫裡也有效。
+- **回饋**：桌面程式不會自動附截圖（WebKitGTK 的螢幕擷取不會回應），回饋視窗直接打開，標題會寫明。瀏覽器裡照舊附截圖；授權視窗 6 秒沒回應就先開回饋、不附圖。
+- **頁面錯誤紀錄**：頁面上沒接住的錯誤會印在終端機（`[page] error …`），從終端機啟動時查得到。
 - **同步**：專案選單或專案清單右上的「更新官方前端」跑 `sync.py`，另開視窗顯示進度。第一次沒有前端快取時，專案清單上方會提示並提供同一顆按鈕。
 - **存檔衝突提示**：專案檔在編輯器打開後被外部改過（VS Code、agent），編輯器存檔會被 serve.py 擋下（409）。外殼在畫面上方跳一張白色提示卡，按「重新整理」載入最新版。
 - **視窗標題**：顯示目前專案名稱。
