@@ -2,6 +2,7 @@ __pycache__/
 node_modules/
 vendor/larch/
 vendor/larch.new/
+vendor/larch-plugins/
 larch-*/
 .superpowers/
 smoke-fail.png
