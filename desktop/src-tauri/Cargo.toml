@@ -1,0 +1,26 @@
+[package]
+name = "larch-studio-local"
+version = "0.1.0"
+description = "本機版 Larch Studio：larch-preview 的桌面外殼"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "larch_studio_local_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["devtools"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false }
+dirs = "5"
+libc = "0.2"
+
+[profile.release]
+strip = true
