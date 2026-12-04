@@ -1,11 +1,14 @@
 """把作者手上的專案 JSON 轉成 Larch 播放器吃的形狀。全部是純函式，不碰檔案。"""
 import copy
 import re
+import sys
 from collections import deque
 
 _MEDIA = r'(?:png|jpe?g|webp|gif|svg|avif|mp3|wav|ogg|m4a|mp4|webm)'
 # 沒有 scheme、不以 / 開頭、沒有空白與 ?#，副檔名是媒體 → 視為專案資料夾裡的本機素材
 _LOCAL = re.compile(r'^(?![a-zA-Z][\w+.-]*:)(?!/)[^\s?#]+\.' + _MEDIA + r'$', re.I)
+WEBGAME_PLUGIN = 'larch-web-game'
+WEBGAME_ID = re.compile(r'[a-z0-9]{16,40}')
 
 
 def unwrap(doc):
@@ -13,9 +16,19 @@ def unwrap(doc):
     return doc['project'] if isinstance(doc.get('project'), dict) else doc
 
 
+def is_webgame_card(data):
+    return (isinstance(data, dict) and data.get('type') == 'plugin'
+            and data.get('pluginId') == WEBGAME_PLUGIN and data.get('pluginCardId') == 'game')
+
+
 def localize_urls(value):
     """相對路徑的媒體改寫成 /files/<路徑>；含 .. 的一律不動（伺服器那邊也會擋）。"""
     if isinstance(value, dict):
+        if is_webgame_card(value) and isinstance(value.get('pluginValues'), dict):
+            settings = dict(value['pluginValues'])
+            if 'cover' in settings:
+                settings['cover'] = localize_urls(settings['cover'])
+            return {k: settings if k == 'pluginValues' else localize_urls(v) for k, v in value.items()}
         return {k: localize_urls(v) for k, v in value.items()}
     if isinstance(value, list):
         return [localize_urls(v) for v in value]
@@ -36,14 +49,27 @@ def fill_defaults(project):
     p.setdefault('languages', [{'code': 'zh-Hant', 'label': '繁體中文', 'voiceMode': 'shared'}])
     for k in ('characters', 'media', 'variables'):
         p.setdefault(k, [])
-    p.setdefault('settings', {})
+    if p.get('settings') is None:
+        p['settings'] = {}
     for b in p.get('boards') or []:
         b.setdefault('name', b.get('id', ''))
         b.setdefault('mode', 'story')
         for i, n in enumerate(b.setdefault('nodes', [])):
             n.setdefault('type', 'story')
             n.setdefault('position', {'x': 300 * i, 'y': 0})
-            n.setdefault('data', {})
+            data = n.setdefault('data', {})
+            if is_webgame_card(data):
+                settings = p['settings']
+                if settings.get('plugins') is None:
+                    settings['plugins'] = {}
+                if WEBGAME_PLUGIN not in settings['plugins']:
+                    # Larch 編輯器新增網頁遊戲卡時會順手把插件設成啟用（store-*.js），手寫的專案補上同樣的值
+                    settings['plugins'][WEBGAME_PLUGIN] = {'enabled': True}
+                    print(f'提醒：專案設定沒有啟用 {WEBGAME_PLUGIN}，預覽先補上；推上 Larch 前請在 settings.plugins 寫明，否則線上不會載入遊戲', file=sys.stderr)
+                if data.get('pluginPresentation') != 'fullscreen':
+                    # 不替它補：播放器沒看到 fullscreen 會在遊戲上蓋一般插件框，線上 larch.ink 是同一份程式，一樣會擋住遊戲。
+                    # 預覽照實呈現，只提醒（2026-11-27 曾自動補上，會變成本機正常、線上壞掉）。
+                    print(f'提醒：網頁遊戲卡 {n.get("id")} 沒有設 pluginPresentation: "fullscreen"，播放器會在遊戲上蓋一般插件框擋住點擊（線上也一樣）', file=sys.stderr)
         for i, e in enumerate(b.setdefault('edges', [])):
             e.setdefault('id', f'edge-{i}')
     return p

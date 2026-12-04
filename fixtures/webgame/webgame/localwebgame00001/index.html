@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>選一條路</title>
+<style>
+  body { font: 1rem system-ui; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #172320; color: #f3eee3; }
+  main { max-width: 34rem; padding: 1.5rem; }
+  button { font: inherit; padding: .55em .8em; margin: .2rem; }
+</style>
+<main>
+  <h1 id="prompt">選一條路</h1>
+  <p id="connection" role="status">正在連接播放器…</p>
+  <p>分數 <output id="score"></output></p>
+  <p>上次紀錄 <output id="previous"></output></p>
+  <button id="exit-a" disabled>出口 A</button>
+  <button id="exit-b" disabled>出口 B</button>
+  <button id="ask" disabled>試用 AI 聊天</button>
+  <p id="ai" role="status"></p>
+</main>
+<script>
+  const boot = JSON.parse(window.name || '{}');
+  const element = id => document.getElementById(id);
+  const send = message => parent.postMessage({ larchGame: 1, ...message }, '*');
+  const pending = new Map();
+  let sequence = 0;
+  let connected = false;
+  let hello;
+
+  function call(method, args) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      pending.set(id, { resolve, reject });
+      send({ kind: 'call', id, method, args });
+    });
+  }
+
+  async function start(info) {
+    element('connection').textContent = '已連線至 ' + info.cardId;
+    element('prompt').textContent = boot.params.prompt;
+    element('previous').textContent = boot.storage.visit ?? '首次遊玩';
+    await call('setVariable', { name: 'score', value: Number(boot.params.score) });
+    const { value } = await call('getVariable', { name: 'score' });
+    element('score').textContent = value;
+    send({ type: 'larch:storage:set', key: 'visit', value: '已遊玩' });
+    for (const id of ['exit-a', 'exit-b', 'ask']) element(id).disabled = false;
+    send({ kind: 'ready' });
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.larchGame !== 1) return;
+    const message = event.data;
+    if (message.kind === 'welcome' && !connected) {
+      connected = true;
+      clearInterval(hello);
+      start(message.info).catch(error => { element('connection').textContent = error.message; });
+    }
+    if (message.kind === 'reply' && pending.has(message.id)) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.ok) resolve(message.value);
+      else reject(new Error(message.error));
+    }
+  });
+
+  for (const exit of ['a', 'b']) {
+    element('exit-' + exit).onclick = () => send({
+      kind: 'call', id: ++sequence, method: 'complete', args: { exit }
+    });
+  }
+
+  element('ask').onclick = async () => {
+    try {
+      const result = await call('aiChat', { character: '嚮導', message: '門後有什麼？' });
+      element('ai').textContent = result.reply;
+    } catch (error) {
+      element('ai').textContent = error.message;
+    }
+  };
+
+  hello = setInterval(() => send({ kind: 'hello' }), 200);
+  send({ kind: 'hello' });
+</script>
+</html>

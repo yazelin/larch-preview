@@ -1,0 +1,80 @@
+{
+  "name": "網頁遊戲卡示範",
+  "settings": {
+    "titleScreenEnabled": false,
+    "plugins": {
+      "larch-web-game": {
+        "enabled": true
+      }
+    }
+  },
+  "variables": [
+    {
+      "id": "score",
+      "name": "score",
+      "type": "number",
+      "defaultValue": 0
+    }
+  ],
+  "boards": [
+    {
+      "id": "main",
+      "nodes": [
+        {
+          "id": "start",
+          "data": {
+            "type": "dialogue",
+            "start": true,
+            "text": "門後有兩條路。"
+          }
+        },
+        {
+          "id": "game",
+          "data": {
+            "type": "plugin",
+            "title": "選一條路",
+            "pluginId": "larch-web-game",
+            "pluginCardId": "game",
+            "pluginValues": {
+              "game": "localwebgame00001",
+              "params": "{\"prompt\":\"選一扇門\",\"score\":7}",
+              "exits": "[{\"id\":\"a\",\"name\":\"出口 A\"},{\"id\":\"b\",\"name\":\"出口 B\"}]",
+              "allowAi": true
+            },
+            "pluginPresentation": "fullscreen"
+          }
+        },
+        {
+          "id": "end-a",
+          "data": {
+            "type": "dialogue",
+            "text": "你走過了 A 門。"
+          }
+        },
+        {
+          "id": "end-b",
+          "data": {
+            "type": "dialogue",
+            "text": "你走過了 B 門。"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "start",
+          "target": "game"
+        },
+        {
+          "source": "game",
+          "sourceHandle": "wg-a",
+          "target": "end-a"
+        },
+        {
+          "source": "game",
+          "sourceHandle": "wg-b",
+          "target": "end-b"
+        }
+      ]
+    }
+  ]
+}

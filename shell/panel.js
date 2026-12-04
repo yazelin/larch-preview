@@ -1,4 +1,5 @@
 import { follow, lines, locate, plainText } from './match.js';
+import { customDialogueMessage, prioritizeMatches } from './current-line.js';
 
 const $ = s => document.querySelector(s);
 const player = $('#player');
@@ -11,6 +12,8 @@ let shot = null;          // 這次回饋的截圖 data URL
 let paused = [];          // 開面板時暫停的 <audio>/<video>
 let trail = [];
 let urlError = null;      // 網址帶了找不到的卡片：常駐顯示，直到下一次跳卡           // 走過的位置 {nodeId, lineIndex}，按 ← 回上一張卡時用
+let dialogueLine = null;
+let dialogueAt = null;
 
 const api = async (path, body) => (await fetch(path, body === undefined ? {} : {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -115,15 +118,47 @@ const isRpgCard = id => (project?.boards || []).some(b => (b.nodes || []).some(n
 function shownLine() {
   const doc = player.contentDocument;
   const textEl = doc?.querySelector('.vn2-text');
-  if (!textEl) return null;
-  const text = plainText(textEl).trim();
-  const speaker = doc.querySelector('.vn2-nameplate b')?.textContent.trim() || '';
-  return { speaker, text };
+  if (textEl) {
+    const text = plainText(textEl).trim();
+    const speaker = doc.querySelector('.vn2-nameplate b')?.textContent.trim() || '';
+    return { speaker, text };
+  }
+  if (customDialogueFrame() && dialogueLine) return { ...dialogueLine, custom: true };
+  return null;
 }
 
 function here() {
   const s = shownLine();
-  return s && project ? locate(project, s.speaker, s.text) : [];
+  if (!s || !project) return [];
+  const cands = locate(project, s.speaker, s.text);
+  return s.custom ? prioritizeMatches(project, cands, dialogueAt, last?.card) : cands;
+}
+
+function currentHere(preferredNodeId = last?.card) {
+  const s = shownLine();
+  const cands = here();
+  return s?.custom
+    ? prioritizeMatches(project || {}, cands, dialogueAt, preferredNodeId)[0]
+    : follow(cands, preferredNodeId);
+}
+
+function customDialogueFrame() {
+  return player.contentDocument?.querySelector('iframe.custom-interface-frame.custom-interface-dialogue') || null;
+}
+
+function onCustomDialogueMessage(e) {
+  const frame = customDialogueFrame();
+  if (!frame || e.source !== frame.contentWindow) return;
+  if (e.data?.type === 'larch-preview:custom-dialogue-back') {
+    back();
+    return;
+  }
+  const line = customDialogueMessage(e.data);
+  if (!line || !line.text.trim()) return;
+  const cands = locate(project || {}, line.speaker, line.text);
+  if (!cands.length) return;
+  dialogueLine = line;
+  dialogueAt = prioritizeMatches(project || {}, cands, dialogueAt, last?.card)[0] || dialogueAt;
 }
 
 function reloadPlayer() {
@@ -143,7 +178,7 @@ async function poll() {
     else banner('');
     if (!s.error && last) {
       if (s.mtime !== last.mtime) {
-        const cur = follow(here(), s.card);
+        const cur = currentHere(s.card);
         if (cur && (cur.nodeId !== s.card || cur.lineIndex !== s.line)) {   // 改檔重整後停在同一句
           await go(cur.nodeId, cur.lineIndex);
           s.card = cur.nodeId; s.line = cur.lineIndex;
@@ -293,7 +328,7 @@ async function submit() {
 }
 
 function remember() {
-  const cur = follow(here(), last?.card);
+  const cur = currentHere();
   const top = trail[trail.length - 1];
   if (cur && !(top && top.nodeId === cur.nodeId && top.lineIndex === cur.lineIndex)) trail = [...trail.slice(-200), cur];
 }
@@ -301,7 +336,7 @@ function remember() {
 // 播放器沒有「回上一句」：同一張卡就從上一句重播，已經在第一句就回上一張卡的最後一句
 async function back() {
   remember();
-  const cur = follow(here(), last?.card);
+  const cur = currentHere();
   if (!cur) return;
   let to = null;
   if (cur.lineIndex > 0) to = { card: cur.nodeId, line: cur.lineIndex - 1 };
@@ -314,7 +349,9 @@ async function back() {
     to = { card: prev.nodeId, line: Math.max(0, n - 1) };
     trail = trail.slice(0, trail.lastIndexOf(prev) + 1);
   }
+  const sameStart = last?.card === to.card && (Number(last?.line) || 0) === to.line;
   await go(to.card, to.line);
+  if (sameStart) reloadPlayer();
 }
 
 const syncDialog = $('#sync-dialog');
@@ -406,7 +443,7 @@ async function handlePush() {
 function onKey(e) {
   if (e.key === 'ArrowLeft' && !dialog.open && !syncDialog?.open && !(e.ctrlKey || e.metaKey || e.altKey)
       && !e.target.closest?.('input, textarea, select, [contenteditable="true"]')
-      && player.contentDocument?.querySelector('.vn2-text')) {
+      && (player.contentDocument?.querySelector('.vn2-text') || customDialogueFrame())) {
     e.preventDefault();
     e.stopImmediatePropagation();
     back();
@@ -436,10 +473,13 @@ function onKey(e) {
 
 document.addEventListener('keydown', onKey, true);
 const hookPlayerKeys = () => {
+  dialogueLine = null;
+  dialogueAt = null;
   player.contentWindow.addEventListener('keydown', onKey, true);
   rpg = { vars: {}, card: null, map: null, pos: null, recent: [] };   // 播放器重整＝重新開始，舊的 RPG 狀態不算
   player.contentWindow.addEventListener('message', onRpgMsg);
 };
+window.addEventListener('message', onCustomDialogueMessage);
 player.addEventListener('load', hookPlayerKeys);
 if (player.contentDocument?.readyState === 'complete') hookPlayerKeys();
 $('#fb-open').addEventListener('click', openPanel);

@@ -49,9 +49,10 @@ HASHED = re.compile(r'-[A-Za-z0-9_\-]{8}\.(?:js|mjs|css|woff2?)$')
 
 
 class CrawlError(RuntimeError):
-    def __init__(self, files, retryable):
+    def __init__(self, files, retryable, hashed_404=()):
         super().__init__('這些檔案抓不到，快取不完整，不更新：' + '、'.join(files))
         self.retryable = retryable
+        self.hashed_404 = frozenset(hashed_404)   # 帶雜湊、回 404 的檔名（不含括號說明）
 
 
 def get(url):
@@ -70,14 +71,17 @@ def get(url):
             time.sleep(3)
 
 
-def crawl(dest, html):
+def crawl(dest, html, tolerate=frozenset()):
+    """tolerate：確認過是官網自己就缺的檔案，404 時只記下、不算失敗。"""
     os.makedirs(os.path.join(dest, 'assets'))
     os.makedirs(os.path.join(dest, 'sfx'))
+    # Cloudflare 在官網 HTML 注入的 email-decode 腳本，本機不存在，留著會讓播放器顯示「資源載入失敗」整個起不來（2026-11-19）
+    html = re.sub(r'<script[^>]*/cdn-cgi/[^>]*></script>', '', html)
     with open(os.path.join(dest, 'index.html'), 'w', encoding='utf-8') as f:
         f.write(html)
     queue = deque(extract_refs(html))
     seen, missing, roots = set(), [], set(extract_root_refs(html))
-    fatal_404, fatal_other = [], []
+    fatal_404, fatal_other, hashed_404 = [], [], []
     futures = {}
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         while queue or futures:
@@ -97,8 +101,11 @@ def crawl(dest, html):
                 try:
                     data = future.result()
                 except urllib.error.HTTPError as e:
-                    if e.code == 404 and HASHED.search(name):
+                    if e.code == 404 and name in tolerate:
+                        missing.append(f'{name}（官網本身也缺）')
+                    elif e.code == 404 and HASHED.search(name):
                         fatal_404.append(f'{name}（{e.code}）')
+                        hashed_404.append(name)
                     elif e.code != 404:
                         fatal_other.append(f'{name}（{e.code}）')
                     else:
@@ -131,7 +138,7 @@ def crawl(dest, html):
 
     fatal = fatal_404 + fatal_other
     if fatal:
-        raise CrawlError(fatal, retryable=bool(fatal_404) and not fatal_other)
+        raise CrawlError(fatal, retryable=bool(fatal_404) and not fatal_other, hashed_404=hashed_404)
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         sound_futures = [executor.submit(get, f'{BASE}/sfx/{s}.mp3') for s in SFX]
@@ -147,10 +154,11 @@ def crawl(dest, html):
 def crawl_with_retries(dest, html):
     current_html = html
     current_version = version(current_html)
+    tolerate, last_missing = frozenset(), None
     for round_number in range(1, MAX_CRAWL_ROUNDS + 1):
         shutil.rmtree(dest, ignore_errors=True)
         try:
-            crawl(dest, current_html)
+            crawl(dest, current_html, tolerate)
             current_version = version(current_html)
             print(f'第 {round_number} 輪同步成功，版本：{current_version}')
             return current_version
@@ -167,8 +175,17 @@ def crawl_with_retries(dest, html):
             fresh_version = version(fresh_html)
             if fresh_version != current_version:
                 print(f'第 {round_number} 輪遇到帶雜湊檔案 404，首頁版本由 {current_version} 變為 {fresh_version}，丟棄本輪並重抓。')
+                tolerate, last_missing = frozenset(), None
+            elif e.hashed_404 == last_missing and current_version not in e.hashed_404:
+                # 隔了一輪、版本沒變，還是同一批檔案 404：官網自己就缺（2026-11-27 起第五屆活動頁的
+                # FifthChallengePage-*.js/.css 在官網就是 404），容許它們缺、只警告，下一輪照常更新。
+                # 入口 index-*.js 缺了一定是壞的，不在容許範圍。
+                tolerate = e.hashed_404
+                print(f'第 {round_number} 輪：同一批檔案連兩輪 404 且版本沒變，判定官網本身就缺，容許後重抓：'
+                      + '、'.join(sorted(tolerate)))
             else:
                 print(f'第 {round_number} 輪遇到帶雜湊檔案 404，首頁版本仍為 {current_version}，等待 {RETRY_WAIT_SECONDS} 秒後重抓。')
+                last_missing = e.hashed_404
                 time.sleep(RETRY_WAIT_SECONDS)
             current_html = fresh_html
             current_version = fresh_version

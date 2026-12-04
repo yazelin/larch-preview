@@ -187,6 +187,57 @@ class Serve(unittest.TestCase):
         self.assertEqual((status, ctype), (200, 'image/svg+xml'))
         self.assertEqual(self.status_of('/api/media/proxy?url=' + q('/files/../project.json', safe='')), 404)
 
+    def test_local_webgame_files(self):
+        game = 'localwebgame00001'
+        root = os.path.join(self.tmp, 'proj', 'webgame', game)
+        os.makedirs(root)
+        os.symlink(self.pj, os.path.join(root, 'escape.json'))
+        samples = {
+            'game.wasm': ('application/wasm', None),
+            'game.wasm.br': ('application/wasm', 'br'),
+            'game.framework.js.gz': ('application/javascript', 'gzip'),
+            'game.data.gz': ('application/octet-stream', 'gzip'),
+            'game.data.unityweb': ('application/octet-stream', None),
+        }
+        for name, (mime, encoding) in samples.items():
+            with self.subTest(name=name):
+                with open(os.path.join(root, name), 'wb') as f:
+                    f.write(b'payload')
+                with urllib.request.urlopen(f'{self.base}/webgame/{game}/{name}?fill=1') as response:
+                    self.assertEqual(response.headers['Content-Type'], mime)
+                    self.assertEqual(response.headers['Content-Encoding'], encoding)
+                    self.assertEqual(response.headers['Access-Control-Allow-Origin'], '*')
+                    self.assertEqual(response.read(), b'payload')
+        self.assertEqual(self.status_of(f'/webgame/{game}/escape.json'), 404)
+        self.assertEqual(self.status_of(f'/webgame/{game}/missing.js'), 404)
+        self.assertEqual(self.status_of(f'/webgame/{game}/%2e%2e/project.json'), 400)
+
+    def test_remote_webgame_get_preserves_query_and_encoding(self):
+        import io
+        from urllib.response import addinfourl
+
+        original_urlopen = urllib.request.urlopen
+        path = '/webgame/localwebgame00001/build/game%20demo.wasm.br?fill=1&logo=0'
+        seen = []
+
+        def open_get(request, **kwargs):
+            if request.full_url.startswith(self.base + '/'):
+                return original_urlopen(request, **kwargs)
+            seen.append(request)
+            return addinfourl(io.BytesIO(b'payload'), {
+                'Content-Type': 'application/wasm', 'Content-Encoding': 'br',
+            }, request.full_url, 200)
+
+        with mock.patch('serve.urllib.request.urlopen', side_effect=open_get):
+            request = urllib.request.Request(self.base + path, headers={'Sec-Fetch-Dest': 'iframe'})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.headers['Content-Encoding'], 'br')
+                self.assertEqual(response.read(), b'payload')
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].full_url, 'https://larch.ink' + path)
+        self.assertEqual(seen[0].get_method(), 'GET')
+        self.assertEqual(seen[0].get_header('Sec-fetch-dest'), 'iframe')
+
     def test_busy_port_moves_to_next(self):
         used = self.srv.server_address[1]
         srv, port = serve.bind(serve.Preview(self.pj), used)

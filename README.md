@@ -48,6 +48,30 @@ python3 serve.py --project <專案id>         # 用 ~/.config/larch/key 抓自�
 - **即時回饋**：按鍵盤 `F` 彈出回饋面板，自動帶入卡片 ID、行數與即時截圖。在 RPG 地圖卡上另外記下目前地圖、主角座標、這次遊玩改過的變數與最近的事件（`rpg` 欄位），因為 RPG 在 sandbox iframe 裡、讀不到畫面上的字。
 - **素材庫（唯讀）**：上方「素材庫」另開一頁，列出角色的立繪與差分、專案的圖片音訊影片，標出每個被卡片用到幾次。只能看，要改請改專案 JSON。
 
+## 網頁遊戲卡
+
+用新版 Larch 播放器快取開啟下列範例，點過第一句對話就會進入遊戲。選出口 A 或 B，會接到各自的下一張卡。
+
+```bash
+python3 serve.py fixtures/webgame/project.json
+```
+
+把遊戲建置放在 `project.json` 同層的 `webgame/<game>/`。卡片用 `type: "plugin"`、`pluginId: "larch-web-game"` 和 `pluginCardId: "game"`。`pluginValues.game` 是 16 到 40 個小寫英文字母或數字，`entry` 預設為 `index.html`。`pluginValues.params` 和 `pluginValues.exits` 都是 JSON 字串。白板連線的 `sourceHandle` 用 `wg-<出口 id>`。
+
+卡片一定要寫 `pluginPresentation: "fullscreen"`，專案的 `settings.plugins["larch-web-game"]` 要是 `{"enabled": true}`。少了全螢幕設定，播放器會在遊戲上面蓋一個一般插件框，擋住點擊，線上 larch.ink 也一樣。預覽不會替你補上這個值，只在終端機印提醒，讓本機看到的跟線上一致。插件沒啟用時，預覽會先補上再提醒你，因為 Larch 編輯器新增這種卡時也會自動啟用。
+
+- 有同 ID 的本機資料夾時，播放器從該資料夾讀取整個遊戲。缺少本機資料夾時，預覽伺服器會向 `https://larch.ink/webgame/` 讀取線上建置。用 `--market` 或 `--project` 下載的專案也適用。
+- 本機伺服器會替 Unity 的 `.gz`、`.br` 建置檔送出對應的 `Content-Encoding`，`.unityweb` 由 Unity 載入程式解壓縮。
+- 遊戲跑在隔離的 iframe 裡。本機建置會原樣送出，可用範例的 `postMessage` 協定讀取參數、寫變數、存檔和選出口。存檔存在瀏覽器，同一網址與遊戲 ID 在重整後可讀回。AI 聊天會收到本機無法使用的錯誤。
+
+```bash
+python3 export_pages.py fixtures/webgame/project.json web_player --copy-assets
+```
+
+靜態匯出會一併帶上本機的 `webgame/<game>/`，也能放在 GitHub Pages 的子路徑。預設建立軟連結，部署用 `--copy-assets` 複製檔案。靜態站沒有線上遊戲代理。若建置使用預壓縮檔案，靜態主機須設定對應的 `Content-Type`、`Content-Encoding`，以及讓隔離 iframe 讀取檔案的 CORS 回應標頭。
+
+回歸測試可用 `node tests/test_webgame.mjs` 執行，需先裝好 `playwright-core` 和 `/opt/google/chrome/chrome`，並等播放器快取同步完成。
+
 ## 給 AI Agent：回饋修復迴圈
 
 1. 在背景開著 `python3 serve.py <project.json>`。
