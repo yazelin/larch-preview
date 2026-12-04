@@ -155,7 +155,11 @@ def crawl_with_retries(dest, html):
     current_html = html
     current_version = version(current_html)
     tolerate, last_missing = frozenset(), None
-    for round_number in range(1, MAX_CRAWL_ROUNDS + 1):
+    # 同一版本內最多 MAX_CRAWL_ROUNDS 輪；官網中途換版那輪丟棄、不算進去（2026-12-04 第 2 輪換版，
+    # 4 輪上限來不及走完「記下缺檔→確認同一批→容許後重抓」）。總輪數另設上限，免得官網一直換版時停不下來。
+    stable_rounds = 0
+    for round_number in range(1, MAX_CRAWL_ROUNDS * 2 + 1):
+        stable_rounds += 1
         shutil.rmtree(dest, ignore_errors=True)
         try:
             crawl(dest, current_html, tolerate)
@@ -166,7 +170,7 @@ def crawl_with_retries(dest, html):
             if not e.retryable:
                 print(f'第 {round_number} 輪遇到不可重試的下載錯誤。')
                 raise
-            if round_number == MAX_CRAWL_ROUNDS:
+            if stable_rounds >= MAX_CRAWL_ROUNDS or round_number == MAX_CRAWL_ROUNDS * 2:
                 print(f'第 {round_number} 輪仍有帶雜湊檔案 404，已達重試上限。')
                 raise
 
@@ -176,6 +180,7 @@ def crawl_with_retries(dest, html):
             if fresh_version != current_version:
                 print(f'第 {round_number} 輪遇到帶雜湊檔案 404，首頁版本由 {current_version} 變為 {fresh_version}，丟棄本輪並重抓。')
                 tolerate, last_missing = frozenset(), None
+                stable_rounds = 0
             elif e.hashed_404 == last_missing and current_version not in e.hashed_404:
                 # 隔了一輪、版本沒變，還是同一批檔案 404：官網自己就缺（2026-11-27 起第五屆活動頁的
                 # FifthChallengePage-*.js/.css 在官網就是 404），容許它們缺、只警告，下一輪照常更新。

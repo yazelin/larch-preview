@@ -183,6 +183,52 @@ class CrawlRetries(unittest.TestCase):
         self.assertEqual(result, 'index-aaaaaaaa.js')
         sleep.assert_called_once_with(0)
 
+    def test_version_change_mid_sync_does_not_use_up_tolerance_rounds(self):
+        # 2026-12-04 實際發生：第 1 輪缺檔、第 2 輪官網換版、新版也缺同一批活動頁檔。
+        # 換版那輪不能算進上限，否則來不及走完「記下缺檔→確認同一批→容許後重抓」三輪。
+        html_a = self.page('aaaaaaaa')
+        html_b = self.page('bbbbbbbb')
+        homepage = {'n': 0}
+
+        def fake_get(url):
+            if url.startswith(f'{sync.BASE}/assets/index-'):
+                return b'import("./FifthChallengePage-DI5Ac9T8.js")'
+            if url == f'{sync.BASE}/assets/FifthChallengePage-DI5Ac9T8.js':
+                raise self.missing(url)
+            if url.startswith(f'{sync.BASE}/?sync='):
+                homepage['n'] += 1
+                return (html_a if homepage['n'] == 1 else html_b).encode()
+            return b''
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(sync, 'get', fake_get), \
+                mock.patch.object(sync, 'RETRY_WAIT_SECONDS', 0), \
+                mock.patch.object(sync.time, 'sleep'):
+            result = sync.crawl_with_retries(os.path.join(d, 'vendor'), html_a)
+        self.assertEqual(result, 'index-bbbbbbbb.js')
+
+    def test_endless_version_changes_still_stop(self):
+        # 官網每輪都換版的話也要停，不能無限重抓
+        counter = {'n': 0}
+
+        def fake_get(url):
+            if url.startswith(f'{sync.BASE}/assets/index-'):
+                return b'import("./Lazy-ZZZZZZZZ.js")'
+            if url == f'{sync.BASE}/assets/Lazy-ZZZZZZZZ.js':
+                raise self.missing(url)
+            if url.startswith(f'{sync.BASE}/?sync='):
+                counter['n'] += 1
+                return self.page(f'{counter["n"]:08d}').encode()
+            return b''
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(sync, 'get', fake_get), \
+                mock.patch.object(sync, 'RETRY_WAIT_SECONDS', 0), \
+                mock.patch.object(sync.time, 'sleep'):
+            with self.assertRaises(sync.CrawlError):
+                sync.crawl_with_retries(os.path.join(d, 'vendor'), self.page('aaaaaaaa'))
+        self.assertLessEqual(counter['n'], sync.MAX_CRAWL_ROUNDS * 2)
+
     def test_four_failed_rounds_leave_existing_cache_untouched(self):
         html = self.page('aaaaaaaa')
         with tempfile.TemporaryDirectory() as d:
