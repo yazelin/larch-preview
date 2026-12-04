@@ -59,6 +59,7 @@ static BUNDLE: std::sync::OnceLock<Option<Bundle>> = std::sync::OnceLock::new();
 
 fn init_bundle(app: &tauri::App) {
     let found = app.path().resource_dir().ok().and_then(|res| {
+        let res = dunce::simplified(&res).to_path_buf();
         let py = if cfg!(windows) { res.join("python").join("python.exe") } else { res.join("python").join("bin").join("python3") };
         let data = app.path().app_local_data_dir().ok()?;
         (res.join("app").join("serve.py").is_file() && py.is_file()).then(|| Bundle { app: res.join("app"), python: py, data })
@@ -428,6 +429,19 @@ fn initial_geometry(app: &tauri::App) -> Option<((f64, f64), (f64, f64), (f64, f
     Some((size, min, pos))
 }
 
+/// Windows 實測（tests/win_gui.mjs）要用 CDP 接上 WebView2：設了 LSL_WEBVIEW_DEBUG_PORT 才開除錯埠。
+/// 環境變數 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 會被 wry 自己設的參數蓋掉（CI 實測埠沒開），所以從這裡加。
+/// 同一個 WebView2 資料夾的每個視窗參數必須一樣，主視窗與同步視窗都套這個。前面幾個 --disable-features 是 wry 的預設值。
+fn with_test_args<'a, R: tauri::Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(windows)]
+    if let Some(port) = std::env::var("LSL_WEBVIEW_DEBUG_PORT").ok().filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty()) {
+        return b.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        ));
+    }
+    b
+}
+
 fn main_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     app.get_webview_window("main")
 }
@@ -642,7 +656,7 @@ fn start_sync(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if app2.get_webview_window("sync").is_none() {
-            let _ = WebviewWindowBuilder::new(&app2, "sync", WebviewUrl::App("sync.html".into()))
+            let _ = with_test_args(WebviewWindowBuilder::new(&app2, "sync", WebviewUrl::App("sync.html".into())))
                 .title("更新官方前端")
                 .inner_size(720.0, 460.0)
                 .build();
@@ -1289,7 +1303,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let geo = initial_geometry(app);
             let (size, min) = geo.map(|g| (g.0, g.1)).unwrap_or((DEFAULT_SIZE, MIN_SIZE));
-            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut builder = with_test_args(WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())))
                 .title(APP_TITLE)
                 .inner_size(size.0, size.1)
                 .min_inner_size(min.0, min.1);

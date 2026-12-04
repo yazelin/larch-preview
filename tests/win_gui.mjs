@@ -54,7 +54,7 @@ function pythons() {
 
 async function launch(env) {
   const proc = spawn(EXE, [], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, ...env },
+    env: { ...process.env, LSL_WEBVIEW_DEBUG_PORT: String(PORT), ...env },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   const deadline = Date.now() + 90_000;
@@ -68,6 +68,21 @@ async function launch(env) {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
   return { proc, browser };
 }
+
+// 中途出錯也要把程式收掉，不然背景的下載會繼續跑、影響後面的自我測試
+function killAll() {
+  try { execFileSync('taskkill', ['/IM', 'larch-studio-local.exe', '/T', '/F'], { stdio: 'ignore' }); } catch {}
+}
+process.on('uncaughtException', (e) => {
+  console.log('實測中途出錯：', e && e.stack || e);
+  killAll();
+  process.exit(1);
+});
+process.on('unhandledRejection', (e) => {
+  console.log('實測中途出錯：', e && e.stack || e);
+  killAll();
+  process.exit(1);
+});
 
 async function findPage(browser, pred, ms = 30_000) {
   const deadline = Date.now() + ms;
