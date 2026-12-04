@@ -27,7 +27,14 @@ const page = await browser.newPage();
 await page.route(`${ORIGIN}/**`, (route) => {
   const req = route.request();
   if (req.url().includes('/api/account/projects/')) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"conflict"}' });
-  if (new URL(req.url()).pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html', body: SHELL });
+  const pathname = new URL(req.url()).pathname;
+  if (pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html', body: SHELL });
+  // 素材庫等 shell 頁面給真的檔案：素材庫自己處理 Esc（焦點在它的 iframe 裡時），要測到那一段
+  if (pathname.startsWith('/shell/') && !pathname.includes('..')) {
+    const file = new URL('..' + pathname, import.meta.url);
+    const type = pathname.endsWith('.css') ? 'text/css' : pathname.endsWith('.js') ? 'text/javascript' : 'text/html';
+    try { return route.fulfill({ status: 200, contentType: type, body: readFileSync(file) }); } catch { /* 沒有這個檔就照下面的假頁 */ }
+  }
   return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>t</title><body>studio</body>' });
 });
 await page.addInitScript(MOCK);
@@ -131,8 +138,13 @@ await page.selectOption('#lsl-bar #jump', 'c2');
 check('回饋、雲端、跳卡都接到預覽頁原本的功能', JSON.stringify(await page.evaluate(() => window.__clicks)) === '["fb-open","sync-open","jump:c2"]', await page.evaluate(() => window.__clicks));
 await page.locator('#lsl-bar .lib').click();
 check('素材庫開成浮層', await page.locator('#lsl-lib iframe').count() === 1);
+// 實際使用時素材庫載完、焦點在 iframe 裡，Esc 由素材庫頁 postMessage 回來（非同步），等它載完、等浮層拿掉再判斷。
+// 以前按完立刻檢查，iframe 載得快就失敗、載得慢就通過。
+await page.frameLocator('#lsl-lib iframe').locator('body').waitFor();
+await page.waitForFunction(() => document.activeElement && document.activeElement.tagName === 'IFRAME');
 await page.keyboard.press('Escape');
-check('Esc 關掉素材庫', await page.locator('#lsl-lib').count() === 0);
+await page.locator('#lsl-lib').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
+check('Esc 關掉素材庫（焦點在素材庫裡）', await page.locator('#lsl-lib').count() === 0);
 await page.locator('#lsl-bar .lib').click();
 await page.locator('#lsl-lib .close').click();
 check('關閉鈕關掉素材庫', await page.locator('#lsl-lib').count() === 0);
