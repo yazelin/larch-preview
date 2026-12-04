@@ -11,3 +11,4 @@ live_check.mjs
 plugin_harness.mjs
 toc_test.mjs
 toc_video.mjs
+desktop/win-runtime/

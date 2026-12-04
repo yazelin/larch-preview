@@ -1,6 +1,6 @@
 [package]
 name = "larch-studio-local"
-version = "0.1.0"
+version = "0.2.0"
 description = "本機版 Larch Studio：larch-preview 的桌面外殼"
 edition = "2021"
 license = "MIT"
@@ -20,12 +20,23 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", default-features = false }
 dirs = "5"
+# canonicalize 在 Windows 會回 \\?\C:\… 的長路徑，傳給 python、存進最近清單都會出事；dunce 在 Windows 去掉前綴，其他平台等同 std
+dunce = "1"
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 # 回饋截圖：直接叫 WebKitGTK 把主視窗畫成圖（WebKitGTK 的 getDisplayMedia 不會回應）
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.1"
 cairo-rs = { version = "0.22", features = ["png"] }
+
+# Windows：回饋截圖用 WebView2 的 CapturePreview；子行程放進 Job Object，程式被強制結束時一起收掉
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+png = "0.18"
 
 [profile.release]
 strip = true

@@ -25,7 +25,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 from lp import assets, collab, cloud, config, feedback, imagegen, media, rewrite, studio
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-VENDOR = os.path.join(ROOT, 'vendor', 'larch')
+# 官方前端快取。Windows 版程式裝在唯讀的 Program Files，快取改放使用者資料夾，由桌面程式用 LARCH_VENDOR_DIR 指定
+VENDOR = os.path.join(os.environ.get('LARCH_VENDOR_DIR') or os.path.join(ROOT, 'vendor'), 'larch')
 SHELL = os.path.join(ROOT, 'shell')
 MAX_BODY = 30 * 1024 * 1024
 WEBGAME_ORIGIN = 'https://larch.ink'
