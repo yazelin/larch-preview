@@ -14,7 +14,7 @@ import urllib.request
 
 BASE = 'https://larch.ink'
 ROOT = os.path.dirname(os.path.abspath(__file__))
-VENDOR = os.path.join(ROOT, 'vendor', 'larch')
+VENDOR = os.path.join(os.environ.get('LARCH_VENDOR_DIR') or os.path.join(ROOT, 'vendor'), 'larch')   # LARCH_VENDOR_DIR：Windows 版放使用者資料夾
 SFX = ['rain', 'thunder', 'wind', 'waves', 'fire', 'footsteps', 'knock', 'whoosh', 'sting', 'heartbeat', 'chime']
 MAX_WORKERS = 8
 PROGRESS_EVERY = 100   # 每抓幾個檔案印一行進度（桌面程式的同步視窗看得到在動）
@@ -258,7 +258,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--force', action='store_true')
     a = ap.parse_args()
-    html = get(BASE + '/').decode('utf-8')
+    try:
+        html = get(BASE + '/').decode('utf-8')
+    except OSError as e:   # 沒網路、DNS 失敗、larch.ink 掛了：講清楚，不丟一長串 traceback
+        print(f'連不上 larch.ink，沒辦法下載官方前端（{getattr(e, "reason", e)}）。確認網路連線後再試一次；原本的官方前端沒有動。', flush=True)
+        return 3
     ver = version(html)
     vfile = os.path.join(VENDOR, 'VERSION')
     if os.path.exists(vfile):

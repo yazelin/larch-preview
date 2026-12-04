@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLUGIN_CACHE = os.path.join(ROOT, 'vendor', 'larch-plugins')
+PLUGIN_CACHE = os.path.join(os.environ.get('LARCH_VENDOR_DIR') or os.path.join(ROOT, 'vendor'), 'larch-plugins')
 PLUGIN_ID = re.compile(r'^[a-z0-9][a-z0-9-]{0,63}$')
 PLUGIN_MAX_AGE = 24 * 3600   # 一天內抓過就用快取；離線時不管多舊都用快取
 

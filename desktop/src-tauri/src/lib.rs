@@ -2,6 +2,8 @@
 //!
 //! 外殼本身很薄：在背景跑 larch-preview 的 serve.py（只綁 127.0.0.1、埠由系統挑），主視窗載入它的 /studio。
 //! 官方前端不打包進來，用 larch-preview 資料夾裡 sync.py 抓的那份（預設 ~/larch-preview，可用 LARCH_PREVIEW_DIR 換）。
+//! Windows 版不靠使用者裝 python 或 clone repo：安裝檔帶一份 Python 與 serve.py、lp/（資源資料夾 python/、app/），
+//! 官方前端第一次開程式時下載到 %LOCALAPPDATA%\tw.yazelin.larch-studio-local\vendor。
 //! 專案檔操作（新建、下載、zip）交給 desktop/helper.py，這裡只管視窗、選單、子行程。
 
 use std::io::{BufRead, BufReader};
@@ -45,16 +47,74 @@ fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// 安裝檔自帶的執行環境（Windows 版）：資源資料夾裡有 app/serve.py 就用它與 python/，
+/// 官方前端放使用者資料夾（程式裝在唯讀的 Program Files）。Linux 的 .deb、AppImage 沒有帶，照舊用 ~/larch-preview。
+struct Bundle {
+    app: PathBuf,
+    python: PathBuf,
+    data: PathBuf,
+}
+
+static BUNDLE: std::sync::OnceLock<Option<Bundle>> = std::sync::OnceLock::new();
+
+fn init_bundle(app: &tauri::App) {
+    let found = app.path().resource_dir().ok().and_then(|res| {
+        let res = dunce::simplified(&res).to_path_buf();
+        let py = if cfg!(windows) { res.join("python").join("python.exe") } else { res.join("python").join("bin").join("python3") };
+        let data = app.path().app_local_data_dir().ok()?;
+        (res.join("app").join("serve.py").is_file() && py.is_file()).then(|| Bundle { app: res.join("app"), python: py, data })
+    });
+    if let Some(b) = &found {
+        eprintln!("[bundle] 用安裝檔帶的執行環境：{}，官方前端放 {}", b.app.display(), b.data.join("vendor").display());
+    }
+    let _ = BUNDLE.set(found);
+}
+
+fn bundle() -> Option<&'static Bundle> {
+    BUNDLE.get().and_then(|b| b.as_ref())
+}
+
 fn repo_dir() -> PathBuf {
-    std::env::var_os("LARCH_PREVIEW_DIR").map(PathBuf::from).unwrap_or_else(|| home().join("larch-preview"))
+    if let Some(p) = std::env::var_os("LARCH_PREVIEW_DIR") {
+        return PathBuf::from(p);
+    }
+    match bundle() {
+        Some(b) => b.app.clone(),
+        None => home().join("larch-preview"),
+    }
+}
+
+/// 官方前端快取的上層資料夾（底下有 larch/、larch-plugins/）。serve.py、sync.py 用 LARCH_VENDOR_DIR 收到同一個位置。
+fn vendor_dir() -> PathBuf {
+    if let Some(p) = std::env::var_os("LARCH_VENDOR_DIR") {
+        return PathBuf::from(p);
+    }
+    match bundle() {
+        Some(b) => b.data.join("vendor"),
+        None => repo_dir().join("vendor"),
+    }
 }
 
 fn projects_root() -> PathBuf {
-    std::env::var_os("LARCH_PROJECTS_DIR").map(PathBuf::from).unwrap_or_else(|| home().join("LarchProjects"))
+    if let Some(p) = std::env::var_os("LARCH_PROJECTS_DIR") {
+        return PathBuf::from(p);
+    }
+    // Windows 放「文件」底下（使用者找得到）；其他平台照舊 ~/LarchProjects
+    #[cfg(windows)]
+    if let Some(d) = dirs::document_dir() {
+        return d.join("LarchProjects");
+    }
+    home().join("LarchProjects")
 }
 
 fn python() -> String {
-    std::env::var("LARCH_PYTHON").unwrap_or_else(|_| "python3".into())
+    if let Ok(p) = std::env::var("LARCH_PYTHON") {
+        return p;
+    }
+    match bundle() {
+        Some(b) => b.python.to_string_lossy().to_string(),
+        None => "python3".into(),
+    }
 }
 
 /// 執行系統的 python3。AppImage 的啟動程式會設 PYTHONHOME、PYTHONPATH、LD_LIBRARY_PATH 指到映像檔裡面，
@@ -64,11 +124,53 @@ fn py_command() -> Command {
     for k in ["PYTHONHOME", "PYTHONPATH", "LD_LIBRARY_PATH", "PYTHONNOUSERSITE"] {
         c.env_remove(k);
     }
+    c.env("LARCH_VENDOR_DIR", vendor_dir());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // 不跳出黑色主控台視窗；中文 Windows 的預設編碼是 cp950，輸出、讀寫檔一律改 UTF-8
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    }
     c
 }
 
+/// 把子行程綁到外殼的壽命：Linux 在 spawn 前設 PR_SET_PDEATHSIG（見 spawn_serve_here），
+/// Windows 把它放進一個「Job 關閉就全部結束」的 Job Object。外殼被工作管理員強制結束時，
+/// 系統關掉 Job 的最後一個 handle，serve.py、sync.py 跟著結束，不留在背景佔著埠。
+#[cfg(windows)]
+fn bind_to_app_lifetime(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::*;
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        // handle 不關：跟程式同壽，程式一結束系統才關它
+        job as usize
+    });
+    if job != 0 {
+        unsafe {
+            AssignProcessToJobObject(job as _, child.as_raw_handle() as _);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn bind_to_app_lifetime(_child: &Child) {}
+
 fn vendor_ok() -> bool {
-    repo_dir().join("vendor/larch/index.html").is_file()
+    vendor_dir().join("larch").join("index.html").is_file()
 }
 
 fn key_ok() -> bool {
@@ -131,7 +233,7 @@ fn resolve_project(p: &Path) -> Result<PathBuf, String> {
     if !p.is_file() {
         return Err(format!("找不到專案檔：{}", p.display()));
     }
-    std::fs::canonicalize(&p).map_err(|e| e.to_string())
+    dunce::canonicalize(&p).map_err(|e| e.to_string())
 }
 
 // ---------- helper.py ----------
@@ -193,7 +295,7 @@ fn spawn_serve_here(project: &Path) -> Result<Serve, String> {
     if !vendor_ok() {
         return Err(format!(
             "找不到官方前端快取（{}）。用選單「同步 > 更新官方前端」下載一次。",
-            repo_dir().join("vendor/larch").display()
+            vendor_dir().join("larch").display()
         ));
     }
     let mut cmd = py_command();
@@ -215,6 +317,7 @@ fn spawn_serve_here(project: &Path) -> Result<Serve, String> {
         });
     }
     let mut child = cmd.spawn().map_err(|e| format!("啟動 serve.py 失敗：{e}"))?;
+    bind_to_app_lifetime(&child);
     let (tx, rx) = mpsc::channel::<ServeMsg>();
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
@@ -324,6 +427,19 @@ fn initial_geometry(app: &tauri::App) -> Option<((f64, f64), (f64, f64), (f64, f
     let pos = (wa.position.x as f64 / scale + (ww - size.0) / 2.0, wa.position.y as f64 / scale + (wh - size.1) / 2.0);
     eprintln!("[window] 工作區 {}x{}（縮放 {}），視窗 {}x{} 放在 {},{}", wa.size.width, wa.size.height, scale, size.0, size.1, pos.0, pos.1);
     Some((size, min, pos))
+}
+
+/// Windows 實測（tests/win_gui.mjs）要用 CDP 接上 WebView2：設了 LSL_WEBVIEW_DEBUG_PORT 才開除錯埠。
+/// 環境變數 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 會被 wry 自己設的參數蓋掉（CI 實測埠沒開），所以從這裡加。
+/// 同一個 WebView2 資料夾的每個視窗參數必須一樣，主視窗與同步視窗都套這個。前面幾個 --disable-features 是 wry 的預設值。
+fn with_test_args<'a, R: tauri::Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(windows)]
+    if let Some(port) = std::env::var("LSL_WEBVIEW_DEBUG_PORT").ok().filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty()) {
+        return b.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        ));
+    }
+    b
 }
 
 fn main_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
@@ -540,7 +656,7 @@ fn start_sync(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if app2.get_webview_window("sync").is_none() {
-            let _ = WebviewWindowBuilder::new(&app2, "sync", WebviewUrl::App("sync.html".into()))
+            let _ = with_test_args(WebviewWindowBuilder::new(&app2, "sync", WebviewUrl::App("sync.html".into())))
                 .title("更新官方前端")
                 .inner_size(720.0, 460.0)
                 .build();
@@ -552,10 +668,17 @@ fn start_sync(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(800));
         let st = app.state::<AppState>();
         st.sync_cancelled.store(false, Ordering::SeqCst);
+        let first = !vendor_ok();   // 第一次下載（本來沒有官方前端）：完成後不用重新整理，同步視窗自己關
         let code = run_sync(&app);
         let cancelled = st.sync_cancelled.swap(false, Ordering::SeqCst);
+        // Windows 沒有 SIGTERM，取消是直接結束 sync.py，它來不及刪下載到一半的 larch.new，這裡代刪。
+        // 正好結束在換版的兩次改名之間的話，下次 sync.py 開頭的 recover() 會把 larch.old 放回去。
+        #[cfg(windows)]
+        if cancelled {
+            let _ = std::fs::remove_dir_all(vendor_dir().join("larch.new"));
+        }
         st.syncing.store(false, Ordering::SeqCst);
-        let _ = app.emit_to("sync", "sync-done", json!({ "code": code, "cancelled": cancelled, "vendorOk": vendor_ok() }));
+        let _ = app.emit("sync-done", json!({ "code": code, "cancelled": cancelled, "vendorOk": vendor_ok(), "first": first }));
     });
 }
 
@@ -575,6 +698,7 @@ fn run_sync(app: &AppHandle) -> i32 {
             return -1;
         }
     };
+    bind_to_app_lifetime(&child);
     *app.state::<AppState>().sync_pid.lock().unwrap() = Some(child.id());
     let err = child.stderr.take().unwrap();
     let app2 = app.clone();
@@ -599,8 +723,24 @@ fn stop_sync(app: &AppHandle) {
     let pid = *st.sync_pid.lock().unwrap();
     if let Some(pid) = pid {
         st.sync_cancelled.store(true, Ordering::SeqCst);
+        #[cfg(unix)]
         unsafe {
             libc::kill(pid as libc::pid_t, libc::SIGTERM);
+        }
+        #[cfg(windows)]
+        terminate_pid(pid);
+    }
+}
+
+#[cfg(windows)]
+fn terminate_pid(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !h.is_null() {
+            TerminateProcess(h, 130);
+            CloseHandle(h);
         }
     }
 }
@@ -632,7 +772,9 @@ async fn env_info(app: AppHandle) -> Value {
     let current = app.state::<AppState>().project.lock().unwrap().clone();
     json!({
         "repo": repo_dir(), "repoOk": repo_dir().join("serve.py").is_file(),
-        "vendorOk": vendor_ok(), "projectsRoot": projects_root(), "keyOk": key_ok(),
+        "vendorOk": vendor_ok(), "vendor": vendor_dir(), "bundled": bundle().is_some(),
+        "keyPath": home().join(".config").join("larch").join("key"),
+        "projectsRoot": projects_root(), "keyOk": key_ok(),
         "recent": recent, "current": current, "port": current_port(&app),
     })
 }
@@ -843,7 +985,42 @@ async fn capture_view(app: AppHandle) -> Result<tauri::ipc::Response, String> {
         });
     })
     .map_err(|e| format!("拿不到畫面：{e}"))?;
-    #[cfg(not(target_os = "linux"))]
+    // Windows：WebView2 的 CapturePreview 把目前顯示的畫面（含 iframe、WebGL canvas）寫進記憶體串流
+    #[cfg(windows)]
+    win.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+        use webview2_com::CapturePreviewCompletedHandler;
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
+        use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+        let start = (|| -> windows::core::Result<()> {
+            let core = wv.controller().CoreWebView2()?;
+            let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+            let s2 = stream.clone();
+            let tx2 = tx.clone();
+            let handler = CapturePreviewCompletedHandler::create(Box::new(move |res| {
+                let png = res.map_err(|e| format!("WebView2 截圖失敗：{e}")).and_then(|_| {
+                    let h = GetHGlobalFromStream(&s2).map_err(|e| e.to_string())?;
+                    let n = GlobalSize(h);
+                    let p = GlobalLock(h) as *const u8;
+                    if p.is_null() || n == 0 {
+                        return Err("截圖是空的".to_string());
+                    }
+                    let buf = std::slice::from_raw_parts(p, n).to_vec();
+                    let _ = GlobalUnlock(h);
+                    Ok(buf)
+                });
+                let _ = tx2.send(png);
+                Ok(())
+            }));
+            core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler)
+        })();
+        if let Err(e) = start {
+            let _ = tx.send(Err(format!("WebView2 截圖失敗：{e}")));
+        }
+    })
+    .map_err(|e| format!("拿不到畫面：{e}"))?;
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (win, &tx);
         return Err("這個平台還不支援截圖".into());
@@ -861,9 +1038,26 @@ async fn capture_view(app: AppHandle) -> Result<tauri::ipc::Response, String> {
 
 // ---------- 自我測試 ----------
 
+#[cfg(not(windows))]
 fn pid_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
         && std::fs::read_to_string(format!("/proc/{pid}/stat")).map(|s| !s.contains(") Z ")).unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        ok && code == STILL_ACTIVE as u32
+    }
 }
 
 /// --selftest A B：開 A → 開 B → 從「最近開啟」選單切回 A，每一步確認 studio 白板有卡片、舊的 serve.py 已結束，
@@ -927,7 +1121,8 @@ fn selftest(app: AppHandle, a: PathBuf, b: PathBuf) {
     let rep = if im.is_ok() { wait_studio(&rx) } else { None };
     let nodes = rep.as_ref().and_then(|v| v["nodes"].as_u64()).unwrap_or(0);
     let cur = app.state::<AppState>().project.lock().unwrap().clone();
-    let under_root = cur.as_ref().map(|p| p.starts_with(projects_root())).unwrap_or(false);
+    let root = dunce::canonicalize(projects_root()).unwrap_or_else(|_| projects_root());
+    let under_root = cur.as_ref().map(|p| p.starts_with(&root)).unwrap_or(false);
     step("匯出 zip 再匯入，打開匯入的專案", ex.is_ok() && nodes > 0 && under_root,
          json!({ "export": ex.err(), "import": im.err(), "nodes": nodes, "current": cur }));
 
@@ -1015,7 +1210,50 @@ fn png_check(p: &Path) -> Option<(i32, i32, usize, f64, f64)> {
     Some((w, h, seen.len(), bar, dlg))
 }
 #[cfg(not(target_os = "linux"))]
-fn png_check(_p: &Path) -> Option<(i32, i32, usize, f64, f64)> { None }
+fn png_check(p: &Path) -> Option<(i32, i32, usize, f64, f64)> {
+    let f = std::fs::File::open(p).ok()?;
+    let mut dec = png::Decoder::new(std::io::BufReader::new(f));
+    dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let (w, h) = (info.width as i32, info.height as i32);
+    let bpp = (info.line_size / info.width as usize) as i32;
+    let stride = info.line_size as i32;
+    let data = &buf[..info.buffer_size()];
+    png_stats(data, w, h, stride, bpp)
+}
+
+/// 抽樣格點的顏色種類、浮動列與回饋視窗位置的近白比例（data 每個像素前三個位元組是顏色，順序不影響判斷）
+#[cfg(not(target_os = "linux"))]
+fn png_stats(data: &[u8], w: i32, h: i32, stride: i32, bpp: i32) -> Option<(i32, i32, usize, f64, f64)> {
+    if bpp < 3 || w <= 0 || h <= 0 {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for gy in 0..40 {
+        for gx in 0..60 {
+            let (x, y) = (gx * w / 60, gy * h / 40);
+            let i = (y * stride + x * bpp) as usize;
+            if i + 2 < data.len() { seen.insert([data[i] >> 3, data[i + 1] >> 3, data[i + 2] >> 3]); }
+        }
+    }
+    let white = |x0: i32, x1: i32, y0: i32, y1: i32| {
+        let (mut n, mut wn) = (0usize, 0usize);
+        for y in (y0..y1).step_by(4) {
+            for x in (x0..x1).step_by(4) {
+                let i = (y * stride + x * bpp) as usize;
+                if i + 2 >= data.len() { continue; }
+                n += 1;
+                if data[i] > 235 && data[i + 1] > 235 && data[i + 2] > 235 { wn += 1; }
+            }
+        }
+        if n == 0 { 0.0 } else { wn as f64 / n as f64 }
+    };
+    let bar = white(w * 3 / 10, w * 7 / 10, 22, 54.min(h));
+    let dlg = white(w * 7 / 20, w * 13 / 20, h / 5, h * 4 / 5);
+    Some((w, h, seen.len(), bar, dlg))
+}
 
 // ---------- 進入點 ----------
 
@@ -1046,18 +1284,27 @@ pub fn run() {
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) if window.label() == "main" => {
-                // GTK 給的是視窗內的邏輯座標，跟網頁的 CSS 像素一樣（頁面沒有縮放時）
-                on_file_drop(window.app_handle(), paths, position.x, position.y);
+                // GTK 給的是視窗內的邏輯座標，跟網頁的 CSS 像素一樣（頁面沒有縮放時）；
+                // Windows 給的是實體像素，125%、150% 縮放的螢幕要除回 CSS 像素，否則圖會掉到錯的位置
+                #[cfg(windows)]
+                let (x, y) = {
+                    let l = position.to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
+                    (l.x, l.y)
+                };
+                #[cfg(not(windows))]
+                let (x, y) = (position.x, position.y);
+                on_file_drop(window.app_handle(), paths, x, y);
             }
             // 同步進度視窗被關掉：同步一起取消，不在背景偷偷跑
             tauri::WindowEvent::Destroyed if window.label() == "sync" => stop_sync(window.app_handle()),
             _ => {}
         })
         .setup(move |app| {
+            init_bundle(app);
             let handle = app.handle().clone();
             let geo = initial_geometry(app);
             let (size, min) = geo.map(|g| (g.0, g.1)).unwrap_or((DEFAULT_SIZE, MIN_SIZE));
-            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut builder = with_test_args(WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())))
                 .title(APP_TITLE)
                 .inner_size(size.0, size.1)
                 .min_inner_size(min.0, min.1);

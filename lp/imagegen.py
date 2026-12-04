@@ -15,7 +15,10 @@
 產出一律轉 WebP 存進專案資料夾的 media/ai/，回給編輯器的是相對路徑，專案 JSON 裡留的也是相對路徑。
 """
 import base64
-import fcntl
+try:
+    import fcntl   # Windows 沒有；那裡生圖預設關閉，排隊鎖退回不上鎖
+except ImportError:
+    fcntl = None
 import io
 import json
 import os
@@ -58,13 +61,18 @@ def status():
 
 # ── 排隊（與 cg_jobs.py 相同的檔案協定） ──
 
+def _alive(pid):
+    # Windows 沒有 /proc，os.kill(pid, 0) 在那裡是送 Ctrl+C，不能拿來探測：一律當作還在跑，靠 1200 秒逾時清掉
+    return os.name == 'nt' or os.path.exists(f'/proc/{pid}')
+
+
 def _inflight(q=QUEUE):
     try:
         with open(os.path.join(q, 'inflight.json')) as f:
             live = json.load(f)
     except (OSError, ValueError):
         live = {}
-    return {k: t for k, t in live.items() if os.path.exists(f"/proc/{k.split('-')[0]}") and time.time() - t < 1200}
+    return {k: t for k, t in live.items() if _alive(k.split('-')[0]) and time.time() - t < 1200}
 
 
 def _read_num(name, default, kind=float, q=QUEUE):
@@ -80,7 +88,7 @@ def queue_enter(cancelled=lambda: False, q=QUEUE):
     tag = f'{os.getpid()}-{uuid.uuid4().hex}'
     while not cancelled():
         with open(os.path.join(q, 'lock'), 'w') as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+            fcntl and fcntl.flock(lk, fcntl.LOCK_EX)
             live = _inflight(q)
             if len(live) < _read_num('max_inflight', 999, int, q):
                 gap, last = _read_num('interval', 30, q=q), _read_num('last', 0, q=q)
@@ -100,7 +108,7 @@ def queue_leave(tag, q=QUEUE):
     if not tag:
         return
     with open(os.path.join(q, 'lock'), 'w') as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        fcntl and fcntl.flock(lk, fcntl.LOCK_EX)
         live = _inflight(q)
         live.pop(tag, None)
         with open(os.path.join(q, 'inflight.json'), 'w') as f:

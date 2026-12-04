@@ -16,7 +16,7 @@ import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-VENDOR = os.path.join(ROOT, 'vendor', 'larch')
+VENDOR = os.path.join(os.environ.get('LARCH_VENDOR_DIR') or os.path.join(ROOT, 'vendor'), 'larch')
 from lp import rewrite
 
 POLYFILL_SCRIPT = """    <script>

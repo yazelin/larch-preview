@@ -188,8 +188,15 @@ async function refresh() {
   const info = await invoke('env_info');
   $('notices').innerHTML = '';
   if (!info.repoOk) notice('danger', `找不到 larch-preview：<code class="lu-code">${esc(info.repo)}</code>。先 clone 到那裡，或設環境變數 <code class="lu-code">LARCH_PREVIEW_DIR</code>。`);
-  else if (!info.vendorOk) notice('warn', '還沒有官方前端快取，第一次要先下載（約 26 MB，6 到 10 分鐘）。', { label: '下載官方前端', icon: 'download', run: () => invoke('run_sync_cmd') });
-  $('dl-btn').title = info.keyOk ? '' : '找不到 Larch API 金鑰（~/.config/larch/key 或 LARCH_API_KEY）';
+  else if (!info.vendorOk) {
+    notice('warn', '還沒有官方前端，第一次要先從 larch.ink 下載（約 26 MB，6 到 10 分鐘），下載視窗可以隨時取消。', { label: '下載官方前端', icon: 'download', run: () => invoke('run_sync_cmd') });
+    // 第一次開程式就自動開始下載（每次開程式只自動一次；取消或失敗後要自己按）
+    if (!sessionStorage.getItem('lsl-auto-sync')) {
+      sessionStorage.setItem('lsl-auto-sync', '1');
+      invoke('run_sync_cmd');
+    }
+  }
+  $('dl-btn').title = info.keyOk ? '' : `找不到 Larch API 金鑰（${info.keyPath} 或環境變數 LARCH_API_KEY）`;
 
   const ul = $('recent');
   ul.innerHTML = '';
@@ -213,9 +220,11 @@ async function refresh() {
     x.onclick = async () => { await invoke('remove_recent', { path: r.path }); refresh(); };
     ul.appendChild(li);
   }
-  $('footer').innerHTML = `<span>${I.icon('hard-drive-download', 14)}larch-preview：<code class="lu-code"></code></span><span>${I.icon('folder', 14)}新專案放在：<code class="lu-code"></code></span>`;
+  // 安裝檔自帶執行環境（Windows 版）時，使用者在意的是官方前端放哪，不是程式裝在哪
+  const where = info.bundled ? ['官方前端放在', info.vendor] : ['larch-preview', info.repo];
+  $('footer').innerHTML = `<span>${I.icon('hard-drive-download', 14)}${where[0]}：<code class="lu-code"></code></span><span>${I.icon('folder', 14)}新專案放在：<code class="lu-code"></code></span>`;
   const codes = $('footer').querySelectorAll('code');
-  codes[0].textContent = info.repo;
+  codes[0].textContent = where[1];
   codes[1].textContent = info.projectsRoot;
 }
 
@@ -249,6 +258,8 @@ window.addEventListener('drop', async (e) => {
 });
 
 refresh();
+// 官方前端下載完（或取消、失敗）就重讀一次狀態，「還沒有官方前端」的提示跟著更新
+window.__TAURI__.event.listen('sync-done', () => refresh());
 </script>
 </body>
 </html>
