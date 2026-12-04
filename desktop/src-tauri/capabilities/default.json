@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "內建頁面（專案清單、同步進度）可以用外殼的全部指令",
+  "windows": ["main", "sync"],
+  "permissions": [
+    "core:default", "dialog:default", "opener:default",
+    "allow-env-info", "allow-open-path", "allow-pick-open", "allow-new-project", "allow-download-project",
+    "allow-import-zip-path", "allow-import-zip-bytes", "allow-remove-recent", "allow-run-sync-cmd",
+    "allow-menu-action", "allow-page-report"
+  ]
+}

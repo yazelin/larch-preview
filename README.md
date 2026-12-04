@@ -75,6 +75,57 @@ ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖�
 
 它會實際操作一遍：打開編輯器、雙擊卡片改一句台詞、按完成、確認專案檔改了、重開頁面台詞還在、按播放進到第一張卡，並列出哪支 API 回了錯誤。
 
+## 桌面程式
+
+`desktop/` 是本機 Studio 的桌面外殼（Tauri 2），目前只在 Linux 建置與實測。打開就是專案清單，選一個專案後主視窗載入它的 `/studio`。
+
+外殼本身不帶 Larch 的程式碼：它在背景跑這個資料夾的 `serve.py`，官方前端用 `sync.py` 抓到 `vendor/larch/` 的那份。所以要先照上面裝好 larch-preview（預設在 `~/larch-preview`），安裝檔裡只有外殼。
+
+### 安裝
+
+```bash
+cd ~/larch-preview/desktop/src-tauri
+cargo tauri build                    # 需要 Rust、tauri-cli 2、libwebkit2gtk-4.1-dev
+sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.0_amd64.deb
+```
+
+裝好後應用程式選單有「larch-studio-local」，也可以在終端機打 `larch-studio-local`，或直接帶專案路徑 `larch-studio-local path/to/project.json`。不想安裝就跑 `target/release/bundle/appimage/` 裡的 AppImage。
+
+### 功能
+
+- **專案清單**：最近開過的專案、開啟專案 JSON 或資料夾、新建空專案、從 Larch 下載專案（填專案 ID，金鑰照 `~/.config/larch/key` 或 `LARCH_API_KEY`）、匯入 zip。新建、下載、匯入的專案放在 `~/LarchProjects/`。
+- **拖放 zip 匯入**：把專案 zip 拖進視窗（專案清單或編輯器畫面都可以），就解開成新專案並打開。拖進圖片等其他檔案時照常交給編輯器。
+- **匯出 zip**：「檔案 > 匯出 zip」把專案資料夾打包，不含 `.studio-backups/`、`feedback/` 和 `.bak` 備份檔。
+- **切換專案**：選單「檔案 > 最近開啟」或專案清單。切換時先停掉舊的 serve.py 再開新的。同一個專案每次用同一個埠（由路徑算出，20000 到 28999），編輯器存在瀏覽器裡的偏好與草稿才不會每次歸零。
+- **檢視**：Studio 編輯器（Ctrl+1）、預覽播放（Ctrl+2）、白板唯讀（Ctrl+3）、重新整理（Ctrl+R）、開發者工具（F12）。
+- **同步**：「同步 > 更新官方前端」跑 `sync.py`，另開視窗顯示進度。第一次沒有前端快取時，專案清單上方會提示並提供同一顆按鈕。
+- **存檔衝突提示**：專案檔在編輯器打開後被外部改過（VS Code、agent），編輯器存檔會被 serve.py 擋下（409）。外殼在畫面頂端提示，按「重新整理」載入最新版。
+- **視窗標題**：顯示目前專案名稱。
+- **關閉不留行程**：關視窗或 Ctrl+Q 會結束 serve.py；外殼被強制結束時，serve.py 也會跟著收到結束訊號。
+
+「同步 > 推回 Larch」「推素材到 GitHub」由 serve.py 那一側實作。外殼的約定：`GET /api/lp/desktop/capabilities` 回 `{"pushLarch": "/頁面路徑", "pushGithub": "/頁面路徑"}`，外殼就把主視窗導到那一頁；端點不存在或缺那一項時，選單顯示還沒啟用。
+
+### 環境變數
+
+| 變數 | 預設 | 用途 |
+| --- | --- | --- |
+| `LARCH_PREVIEW_DIR` | `~/larch-preview` | larch-preview 資料夾（serve.py、sync.py、前端快取） |
+| `LARCH_PROJECTS_DIR` | `~/LarchProjects` | 新建、下載、匯入專案的存放處 |
+| `LARCH_PYTHON` | `python3` | 執行 serve.py 用的 Python |
+
+### 測試
+
+```bash
+python3 -m pytest tests/test_desktop_helper.py       # 新建、zip 匯入匯出
+node tests/test_desktop_inject.mjs                   # 注入頁面的程式：409 提示、拖放 zip
+cd desktop/src-tauri && cargo test                   # 外殼的小函式
+xvfb-run -a desktop/src-tauri/target/release/larch-studio-local --selftest A/project.json B/project.json
+```
+
+`--selftest` 不用手動操作：依序開 A、開 B、從「最近開啟」選單切回 A、匯出 zip 再匯入，每一步確認 `/studio` 白板畫出卡片、舊的 serve.py 已結束、埠沒變，結果一行一筆 JSON，最後自己關掉。跑完用 `ps` 看沒有殘留的 `serve.py`。
+
+Windows 版還沒做：外殼程式碼已避開 Linux 專屬寫法（子行程跟著結束那段只在 Linux 編譯），安裝檔與實測之後再補。
+
 ## 網頁遊戲卡
 
 用新版 Larch 播放器快取開啟下列範例，點過第一句對話就會進入遊戲。選出口 A 或 B，會接到各自的下一張卡。

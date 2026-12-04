@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>更新官方前端</title>
+<style>
+  body { margin:0; font:14px/1.6 system-ui,"Noto Sans TC",sans-serif; color:#1d2b24; background:#f6f4ee; display:flex; flex-direction:column; height:100vh; }
+  header { padding:14px 18px 8px; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  #state { color:#5d6b64; }
+  #state.done { color:#2d5a45; font-weight:600; }
+  #state.err { color:#b3261e; font-weight:600; }
+  pre { flex:1; margin:0 18px 18px; padding:12px; background:#1d2b24; color:#e8efe9; border-radius:10px; overflow:auto; font:12px/1.5 ui-monospace,monospace; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>更新官方前端（sync.py）</h1>
+  <div id="state" role="status" aria-live="polite">同步中，大約 6 到 10 分鐘，這個視窗可以先放著。</div>
+</header>
+<pre id="log"></pre>
+<script>
+const { listen } = window.__TAURI__.event;
+const log = document.getElementById('log');
+const state = document.getElementById('state');
+listen('sync-log', (e) => {
+  log.textContent += e.payload + '\n';
+  log.scrollTop = log.scrollHeight;
+});
+listen('sync-done', (e) => {
+  const ok = e.payload.code === 0;
+  state.className = ok ? 'done' : 'err';
+  state.textContent = ok ? '同步完成。主視窗用「檢視 > 重新整理」載入新版。' : `同步失敗（結束碼 ${e.payload.code}），看下面的訊息。`;
+});
+</script>
+</body>
+</html>
