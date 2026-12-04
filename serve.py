@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -683,6 +684,14 @@ class QuietServer(ThreadingHTTPServer):
     """瀏覽器關分頁、重新整理、取消下載時連線會被對方切斷，標準函式庫會把整段 traceback 印到終端機。
     這種斷線是正常的，不印；其他錯誤照舊印出來。"""
     daemon_threads = True
+    # Windows 的 SO_REUSEADDR 會讓兩個行程綁同一個埠（後來的把連線搶走），佔用時也不會報錯、往後找。
+    # 那裡改不設 SO_REUSEADDR、另設 SO_EXCLUSIVEADDRUSE，佔用就報 EADDRINUSE。
+    allow_reuse_address = os.name != 'nt'
+
+    def server_bind(self):
+        if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]
@@ -698,7 +707,8 @@ def bind(preview, port, tries=20):
             srv = make_server(preview, p)
             return srv, srv.server_address[1]
         except OSError as e:
-            if e.errno != errno.EADDRINUSE:
+            # Windows 另有「系統保留的埠範圍」（Hyper-V、WSL 會保留一段），綁上去回 EACCES，一樣往後找
+            if e.errno not in (errno.EADDRINUSE, errno.EACCES):
                 raise
     sys.exit(f'{port}–{port + tries - 1} 都被佔用了，用 --port 指定別的')
 

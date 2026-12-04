@@ -16,6 +16,10 @@ on:
       - '.github/workflows/windows.yml'
 permissions:
   contents: read
+env:
+  # 桌面程式啟動 python 時一律設這兩個（見 lib.rs py_command），測試照同樣的環境跑；runner 預設是 cp1252
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
 jobs:
   build:
     runs-on: windows-latest
@@ -79,7 +83,9 @@ jobs:
       - name: 收集安裝後的檔案（本機掃金鑰用）
         if: always()
         shell: pwsh
-        run: Compress-Archive -Path "$env:LOCALAPPDATA\larch-studio-local\*" -DestinationPath installed.zip
+        run: |
+          $dir = Split-Path $env:APP_EXE
+          Compress-Archive -Path "$dir\*" -DestinationPath installed.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
