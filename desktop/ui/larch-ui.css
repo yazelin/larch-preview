@@ -1,0 +1,151 @@
+/* 本機工作室共用樣式：照 Larch 官方編輯器量出來的設計語言（2026-12-04，vendor studio-v2 與實際畫面的計算樣式）。
+   我們自己做的頁面（專案清單、本機工具、預覽外框、回饋、素材庫、提示列）都用這一份。
+   desktop/ui/larch-ui.css 是這份的複本，tests/test_ui_assets.py 檢查兩份一樣。 */
+:root {
+  --lu-bg: #f5f5f2;          /* 頁面底色（官方 --product-bg） */
+  --lu-panel: #fff;          /* 面板 */
+  --lu-ink: #161615;         /* 主要文字 */
+  --lu-muted: #686a63;       /* 說明文字 */
+  --lu-icon: #666760;        /* 工具列圖示 */
+  --lu-line: #e5e5df;        /* 細分隔線 */
+  --lu-line-strong: #dcdcd7; /* 次要按鈕、卡片框 */
+  --lu-soft: #efefeb;        /* 淺灰底（hover、程式碼） */
+  --lu-control: #8e8f88;     /* 輸入框框線 */
+  --lu-black: #111210;       /* 主按鈕、選中項目、圖示章 */
+  --lu-danger: #c4321f;
+  --lu-danger-soft: #fdecea;
+  --lu-ok: #2f7a4a;
+  --lu-ok-soft: #e8f3ec;
+  --lu-warn: #8a5a00;
+  --lu-warn-soft: #fbf1dc;
+  --lu-radius-panel: 20px;
+  --lu-radius-card: 16px;
+  --lu-radius-control: 10px;
+  --lu-shadow-float: 0 10px 26px rgba(24, 24, 20, .10);
+  --lu-shadow-panel: 0 24px 70px rgba(25, 20, 45, .09);
+  --lu-shadow-dialog: 0 38px 110px rgba(10, 10, 8, .34);
+  --lu-font: Inter, "SF Pro Display", var(--larch-cjk-font, "Noto Sans TC"), "Microsoft JhengHei", system-ui, sans-serif;
+  --lu-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.lu, .lu * { box-sizing: border-box; }
+.lu [hidden] { display: none !important; }
+.lu { font-family: var(--lu-font); color: var(--lu-ink); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+.lu-ico { flex: none; display: block; }
+
+/* ---------- 按鈕 ---------- */
+.lu-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  height: 38px; padding: 0 14px; border-radius: var(--lu-radius-control);
+  border: 1px solid var(--lu-line-strong); background: #fff; color: var(--lu-ink);
+  font: 700 13px/1 var(--lu-font); letter-spacing: 0; cursor: pointer; white-space: nowrap;
+  transition: background .12s, border-color .12s, box-shadow .12s;
+}
+.lu-btn .lu-ico { width: 16px; height: 16px; }
+.lu-btn:hover { background: var(--lu-soft); }
+.lu-btn:focus-visible, .lu-icon-btn:focus-visible, .lu-nav button:focus-visible, .lu-chip:focus-visible {
+  outline: 3px solid #b9b9ff; outline-offset: 2px;
+}
+.lu-btn--primary { background: var(--lu-black); border-color: var(--lu-black); color: #fff; box-shadow: 0 8px 20px rgba(24, 24, 20, .16); }
+.lu-btn--primary:hover { background: #2a2b28; }
+.lu-btn--danger { color: var(--lu-danger); }
+.lu-btn--danger:hover { background: var(--lu-danger-soft); border-color: #f0c4bd; }
+.lu-btn--ghost { border-color: transparent; background: transparent; color: var(--lu-muted); }
+.lu-btn--ghost:hover { background: var(--lu-soft); color: var(--lu-ink); }
+.lu-btn--sm { height: 32px; padding: 0 11px; font-size: 12px; border-radius: 9px; }
+.lu-btn--lg { height: 44px; padding: 0 18px; font-size: 14px; border-radius: 12px; }
+.lu-btn--block { width: 100%; }
+.lu-btn:disabled, .lu-icon-btn:disabled { opacity: .42; cursor: not-allowed; box-shadow: none; }
+.lu-btn:disabled:hover { background: #fff; }
+.lu-btn--primary:disabled:hover { background: var(--lu-black); }
+
+.lu-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--lu-icon); cursor: pointer;
+}
+.lu-icon-btn:hover { background: var(--lu-soft); color: var(--lu-ink); }
+.lu-icon-btn.is-active { background: var(--lu-black); color: #fff; }
+.lu-icon-btn--boxed { border: 1px solid var(--lu-line-strong); background: #fff; border-radius: 10px; }
+
+/* ---------- 表單 ---------- */
+.lu-field { display: grid; gap: 6px; }
+.lu-label { font: 800 13px/1.3 var(--lu-font); color: var(--lu-ink); }
+.lu-help { font: 400 12px/1.55 var(--lu-font); color: var(--lu-muted); margin: 0; }
+.lu-input, .lu-select, .lu-textarea {
+  width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--lu-control); border-radius: var(--lu-radius-control);
+  background: #fff; color: var(--lu-ink); font: 400 14px/1.45 var(--lu-font);
+}
+.lu-input, .lu-select { height: 42px; }
+.lu-textarea { resize: vertical; min-height: 72px; }
+.lu-input::placeholder, .lu-textarea::placeholder { color: #9a9b94; }
+.lu-input:focus, .lu-select:focus, .lu-textarea:focus { outline: none; border-color: var(--lu-black); box-shadow: 0 0 0 3px rgba(17, 18, 16, .08); }
+.lu-inline { display: flex; gap: 8px; align-items: center; }
+.lu-inline > .lu-input { flex: 1; }
+.lu-check { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border: 1px solid var(--lu-line-strong);
+  border-radius: 999px; font: 700 12px/1 var(--lu-font); cursor: pointer; user-select: none; background: #fff; }
+.lu-check input { position: absolute; opacity: 0; pointer-events: none; }
+.lu-check:has(input:checked) { background: var(--lu-black); border-color: var(--lu-black); color: #fff; }
+.lu-check:has(input:focus-visible) { outline: 3px solid #b9b9ff; outline-offset: 2px; }
+
+/* ---------- 面板、卡片、區塊標題 ---------- */
+.lu-panel { background: var(--lu-panel); border: 1px solid var(--lu-line); border-radius: var(--lu-radius-panel); }
+.lu-card { background: #fff; border: 1px solid var(--lu-line); border-radius: var(--lu-radius-card); padding: 20px; }
+.lu-head { display: grid; grid-template-columns: 34px 1fr auto; gap: 4px 12px; align-items: start; margin-bottom: 16px; }
+.lu-badge { grid-row: span 2; width: 34px; height: 34px; border-radius: 9px; background: var(--lu-black); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; }
+.lu-badge .lu-ico { width: 17px; height: 17px; }
+.lu-title { font: 800 15px/1.35 var(--lu-font); margin: 0; align-self: center; }
+.lu-desc { grid-column: 2 / -1; font: 400 12px/1.6 var(--lu-font); color: var(--lu-muted); margin: 0; }
+.lu-head > .lu-head-aside { grid-row: 1; grid-column: 3; }
+.lu-divider-v { width: 1px; height: 22px; background: var(--lu-line); flex: none; }
+
+/* ---------- 浮動工具列（官方左上那條） ---------- */
+.lu-toolbar { display: inline-flex; align-items: center; gap: 4px; padding: 6px; border-radius: 16px; background: rgba(255, 255, 255, .97);
+  border: 1px solid var(--lu-line); box-shadow: var(--lu-shadow-float); }
+.lu-toolbar .lu-tool { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--lu-ink); font: 700 12px/1 var(--lu-font); cursor: pointer; white-space: nowrap; }
+.lu-toolbar .lu-tool .lu-ico { width: 17px; height: 17px; color: var(--lu-icon); }
+.lu-toolbar .lu-tool:hover { background: var(--lu-soft); }
+.lu-toolbar .lu-tool.is-active { background: var(--lu-black); color: #fff; }
+.lu-toolbar .lu-tool.is-active .lu-ico { color: #fff; }
+.lu-toolbar .lu-tool:focus-visible { outline: 3px solid #b9b9ff; outline-offset: 1px; }
+
+/* ---------- 左側導覽（官方設定視窗那種） ---------- */
+.lu-nav { display: grid; gap: 4px; align-content: start; }
+.lu-nav button { display: flex; align-items: center; gap: 11px; height: 40px; padding: 0 13px; border: 0; border-radius: 10px;
+  background: transparent; color: #3b3c38; font: 700 13px/1 var(--lu-font); cursor: pointer; text-align: left; }
+.lu-nav button .lu-ico { width: 17px; height: 17px; color: var(--lu-icon); }
+.lu-nav button:hover { background: var(--lu-soft); }
+.lu-nav button[aria-current="true"] { background: var(--lu-black); color: #fff; }
+.lu-nav button[aria-current="true"] .lu-ico { color: #fff; }
+
+/* ---------- 小膠囊、狀態 ---------- */
+.lu-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--lu-line-strong);
+  background: #fff; color: var(--lu-ink); font: 700 12px/1 var(--lu-font); cursor: pointer; }
+.lu-chip[aria-pressed="true"] { background: var(--lu-black); border-color: var(--lu-black); color: #fff; }
+.lu-tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--lu-soft);
+  color: var(--lu-muted); font: 700 11px/1 var(--lu-font); }
+.lu-tag--ok { background: var(--lu-ok-soft); color: var(--lu-ok); }
+.lu-tag--warn { background: var(--lu-warn-soft); color: var(--lu-warn); }
+.lu-tag--danger { background: var(--lu-danger-soft); color: var(--lu-danger); }
+.lu-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--lu-soft); font: 400 13px/1.6 var(--lu-font); }
+.lu-note .lu-ico { width: 17px; height: 17px; margin-top: 2px; }
+.lu-note--warn { background: var(--lu-warn-soft); color: var(--lu-warn); }
+.lu-note--danger { background: var(--lu-danger-soft); color: var(--lu-danger); }
+.lu-note--ok { background: var(--lu-ok-soft); color: var(--lu-ok); }
+.lu-out { white-space: pre-wrap; font: 400 12px/1.6 var(--lu-mono); background: var(--lu-soft); border-radius: 12px; padding: 10px 12px; margin: 12px 0 0; color: #33342f; max-height: 260px; overflow: auto; }
+.lu-out:empty { display: none; }
+.lu-out.is-error { background: var(--lu-danger-soft); color: var(--lu-danger); }
+.lu-code { font: 400 12px/1.4 var(--lu-mono); background: var(--lu-soft); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+
+/* ---------- 對話框、提示 ---------- */
+.lu-backdrop { position: fixed; inset: 0; background: rgba(40, 40, 36, .38); }
+.lu-dialog { background: #fff; border: 1px solid var(--lu-line); border-radius: 22px; box-shadow: var(--lu-shadow-dialog); color: var(--lu-ink); }
+.lu-toast { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 8px 7px 14px; border-radius: 14px; background: #fff;
+  border: 1px solid var(--lu-line); box-shadow: 0 14px 40px rgba(24, 24, 20, .16); font: 700 13px/1.5 var(--lu-font); color: var(--lu-ink); }
+.lu-toast > .lu-ico { width: 18px; height: 18px; }
+.lu-toast--danger > .lu-ico { color: var(--lu-danger); }
+.lu-toast--info > .lu-ico { color: var(--lu-ink); }
+.lu-spin { animation: lu-spin 1s linear infinite; }
+@keyframes lu-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .lu-spin { animation: none; } .lu-btn { transition: none; } }

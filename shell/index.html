@@ -4,117 +4,117 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Larch 預覽</title>
+  <link rel="stylesheet" href="/shell/larch-ui.css">
   <link rel="stylesheet" href="/shell/panel.css">
+  <script src="/shell/icons.js"></script>
 </head>
-<body>
+<body class="lu">
   <!-- 不給 fullscreen：播放器開場會自己切全螢幕，iframe 一全螢幕就蓋掉回饋按鈕。要全螢幕按 F11。 -->
   <iframe id="player" src="/play/market/local" allow="autoplay; fullscreen 'none'"></iframe>
   <div id="banner" hidden></div>
-  <div id="controls">
-    <button id="view-toggle" type="button" title="在播放與白板之間切換（B）">白板</button>
-    <button id="sync-open" type="button" title="雲端同步（S）">雲端</button>
-    <button id="fb-open" type="button" title="回饋（F）">回饋</button>
-    <button id="lib-open" type="button" title="素材庫（唯讀，另開分頁）">素材庫</button>
-    <select id="jump" title="跳到哪張卡（網址也可以帶 ?card=<卡片id>&line=<第幾句>）"></select>
+  <div id="controls" class="lu-toolbar">
+    <button id="view-toggle" class="lu-tool" type="button" title="切換白板（B）；再按一次回到播放" aria-pressed="false" data-icon="waypoints"><span>白板</span></button>
+    <button id="fb-open" class="lu-tool" type="button" title="回饋（F）" data-icon="message-square"><span>回饋</span></button>
+    <button id="lib-open" class="lu-tool" type="button" title="素材庫（唯讀，另開分頁）" data-icon="images"><span>素材庫</span></button>
+    <button id="sync-open" class="lu-tool" type="button" title="雲端同步（S）" data-icon="cloud"><span>雲端</span></button>
+    <span class="lu-divider-v"></span>
+    <label class="jump" title="跳到哪張卡（網址也可以帶 ?card=<卡片id>&line=<第幾句>）"><span data-icon="list" data-icon-size="16"></span><select id="jump" aria-label="跳到哪張卡"></select></label>
   </div>
 
-  <dialog id="fb">
+  <dialog id="fb" class="lu-dialog">
     <form method="dialog" id="fb-form">
-      <header>
-        <strong>回饋</strong>
-        <span id="fb-shot-status"></span>
-        <button type="button" id="fb-regrant" hidden>重新授權截圖</button>
+      <header class="dlg-head">
+        <span class="lu-badge" data-icon="message-square"></span>
+        <div><strong>回饋</strong><span id="fb-shot-status" class="lu-help"></span></div>
+        <button type="button" id="fb-regrant" class="lu-btn lu-btn--sm" hidden>重新授權截圖</button>
       </header>
 
-      <label>位置
-        <select id="fb-at"></select>
-        <p id="fb-rpg" hidden></p>
+      <label class="lu-field"><span class="lu-label">位置</span>
+        <select id="fb-at" class="lu-select"></select>
+        <p id="fb-rpg" class="lu-help" hidden></p>
       </label>
       <div class="row">
-        <button type="button" id="fb-here">從這張卡開始</button>
-        <button type="button" id="fb-restart">從頭播</button>
+        <button type="button" id="fb-here" class="lu-btn lu-btn--sm" data-icon="play">從這張卡開始</button>
+        <button type="button" id="fb-restart" class="lu-btn lu-btn--sm" data-icon="rotate-ccw">從頭播</button>
       </div>
 
       <details open>
         <summary>台詞</summary>
-        <textarea id="fb-text" rows="3"></textarea>
+        <textarea id="fb-text" class="lu-textarea" rows="3"></textarea>
       </details>
 
       <details>
         <summary>語音</summary>
-        <select id="fb-voice-kind">
+        <select id="fb-voice-kind" class="lu-select">
           <option value="">（沒有問題）</option>
           <option value="misread">唸錯字</option>
           <option value="tone">語氣不對</option>
           <option value="redo">重配</option>
           <option value="other">其他</option>
         </select>
-        <input id="fb-voice-chars" placeholder="哪個字（例：質地）">
-        <input id="fb-voice-should" placeholder="應該怎麼唸（例：ㄓˊ ㄉㄧˋ）">
-        <input id="fb-voice-note" placeholder="備註">
+        <input id="fb-voice-chars" class="lu-input" placeholder="哪個字（例：質地）">
+        <input id="fb-voice-should" class="lu-input" placeholder="應該怎麼唸（例：ㄓˊ ㄉㄧˋ）">
+        <input id="fb-voice-note" class="lu-input" placeholder="備註">
       </details>
 
       <details>
         <summary>演出</summary>
         <div id="fb-staging">
-          <label><input type="checkbox" value="actor">立繪</label>
-          <label><input type="checkbox" value="expression">表情</label>
-          <label><input type="checkbox" value="background">背景</label>
-          <label><input type="checkbox" value="bgm">BGM</label>
-          <label><input type="checkbox" value="effect">特效</label>
-          <label><input type="checkbox" value="transition">轉場</label>
-          <label><input type="checkbox" value="other">其他</label>
+          <label class="lu-check"><input type="checkbox" value="actor">立繪</label>
+          <label class="lu-check"><input type="checkbox" value="expression">表情</label>
+          <label class="lu-check"><input type="checkbox" value="background">背景</label>
+          <label class="lu-check"><input type="checkbox" value="bgm">BGM</label>
+          <label class="lu-check"><input type="checkbox" value="effect">特效</label>
+          <label class="lu-check"><input type="checkbox" value="transition">轉場</label>
+          <label class="lu-check"><input type="checkbox" value="other">其他</label>
         </div>
-        <textarea id="fb-staging-note" rows="2" placeholder="哪裡不對"></textarea>
+        <textarea id="fb-staging-note" class="lu-textarea" rows="2" placeholder="哪裡不對"></textarea>
       </details>
 
-      <label>其他備註
-        <textarea id="fb-note" rows="2"></textarea>
+      <label class="lu-field"><span class="lu-label">其他備註</span>
+        <textarea id="fb-note" class="lu-textarea" rows="2"></textarea>
       </label>
 
       <ul id="fb-history"></ul>
       <p id="fb-error" hidden></p>
 
       <footer>
-        <button type="button" id="fb-cancel">取消</button>
-        <button type="button" id="fb-submit">送出</button>
+        <button type="button" id="fb-cancel" class="lu-btn">取消</button>
+        <button type="button" id="fb-submit" class="lu-btn lu-btn--primary" data-icon="check">送出</button>
       </footer>
     </form>
   </dialog>
 
-  <dialog id="sync-dialog">
+  <dialog id="sync-dialog" class="lu-dialog">
     <form method="dialog" id="sync-form">
-      <header>
-        <strong>雲端同步 (Larch Sync)</strong>
-        <span id="sync-status" style="margin-left:auto;font-size:12px;color:var(--muted)"></span>
+      <header class="dlg-head">
+        <span class="lu-badge" data-icon="cloud"></span>
+        <div><strong>Larch 雲端同步</strong><span id="sync-status" class="lu-help"></span></div>
       </header>
 
-      <label>雲端專案 ID
-        <input id="sync-pid" placeholder="project-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required autocomplete="off">
+      <label class="lu-field"><span class="lu-label">雲端專案 ID</span>
+        <input id="sync-pid" class="lu-input" placeholder="project-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required autocomplete="off">
       </label>
 
       <details id="sync-key-details">
-        <summary id="sync-key-summary">API 金鑰 (已就緒)</summary>
-        <div style="margin-top: 6px;">
-          <input id="sync-key" type="password" placeholder="留空使用本機預設金鑰 (~/.config/larch/key)">
-        </div>
+        <summary id="sync-key-summary">API 金鑰（已就緒）</summary>
+        <input id="sync-key" class="lu-input" type="password" placeholder="留空就用本機預設金鑰（~/.config/larch/key）">
       </details>
 
-      <div id="sync-note" class="sync-box" style="border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:12px;color:var(--muted);background:rgba(0,0,0,0.2)">
-        <b style="color:var(--text)">💡 安全防呆提示：</b><br>
-        每次執行「拉取」或「推送」，本地專案皆會<b>自動建立帶時間戳的備份檔 (.bak)</b>，永不遺失歷史內容。
-      </div>
+      <p id="sync-note" class="lu-note"><span data-icon="info"></span><span>每次拉回或推送，本機專案都會先備份成帶時間的 .bak 檔，舊內容不會不見。推送前會先列出跟雲端差在哪幾張卡。</span></p>
 
-      <p id="sync-error" style="color: var(--danger); margin: 0; font-size: 13px;" hidden></p>
+      <p id="sync-error" class="lu-note lu-note--danger" hidden></p>
 
-      <footer style="display:flex;gap:8px;margin-top:8px;">
-        <button type="button" id="sync-pull-btn">⬇ 從 Larch 拉取</button>
-        <button type="button" id="sync-push-btn" style="border-color: var(--accent); color: var(--accent);">⬆ 推送至 Larch</button>
-        <button type="button" id="sync-cancel-btn" style="margin-left: auto;">關閉</button>
+      <footer>
+        <button type="button" id="sync-cancel-btn" class="lu-btn">關閉</button>
+        <span class="grow"></span>
+        <button type="button" id="sync-pull-btn" class="lu-btn" data-icon="cloud-download"><span>從 Larch 拉回</span></button>
+        <button type="button" id="sync-push-btn" class="lu-btn lu-btn--primary" data-icon="cloud-upload"><span>推送到 Larch</span></button>
       </footer>
     </form>
   </dialog>
 
+  <script>window.LarchIcons.hydrate();</script>
   <script type="module" src="/shell/panel.js"></script>
 </body>
 </html>

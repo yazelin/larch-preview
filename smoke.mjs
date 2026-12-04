@@ -50,7 +50,8 @@ try {
 
   const visible = await page.evaluate(() => {
     const r = document.querySelector('#fb-open').getBoundingClientRect();
-    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id;
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return top?.closest('button')?.id || top?.id;  // 按鈕裡有圖示和文字，最上層會是它們
   });
   if (visible !== 'fb-open') await fail(`開始播之後回饋按鈕被蓋住了（最上層是 ${visible}）`);
   step('開始播之後回饋按鈕還看得到');

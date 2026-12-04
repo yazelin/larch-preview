@@ -6,18 +6,25 @@ const post = async (path, body = {}) => {
   if (!r.ok || data.error) throw new Error(data.error || `失敗（${r.status}）`);
   return data;
 };
-const show = (el, text, bad = false) => { el.textContent = text; el.classList.toggle('err', bad); };
+const show = (el, text, bad = false) => { el.textContent = text; el.classList.toggle('is-error', bad); };
 // 桌面外殼直接開這頁（?focus=larch／?focus=github）時不在 iframe 裡：只留那一區，關閉就關掉視窗
 const standalone = parent === window;
 const focus = new URLSearchParams(location.search).get('focus');
-if (focus) document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== `sec-${focus}`; });
+if (standalone) document.body.classList.add('standalone');
+// 左邊導覽：一次顯示一區，跟官方設定視窗一樣
+function select(key) {
+  document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== `sec-${key}`; });
+  document.querySelectorAll('.lu-nav button').forEach(b => b.setAttribute('aria-current', String(b.dataset.sec === key)));
+}
+document.querySelectorAll('.lu-nav button').forEach(b => b.addEventListener('click', () => select(b.dataset.sec)));
+select(focus || 'ai');
 const reloadEditor = () => standalone ? null : parent.postMessage({ type: 'lp-tools:reload' }, location.origin);
 let diffEtag = null;
 
 async function run(button, out, busy, fn) {
   button.disabled = true;
-  const label = button.textContent;
-  button.textContent = busy;
+  const label = button.innerHTML;
+  button.innerHTML = window.LarchIcons.icon('loader-circle', 16).replace('class="lu-ico"', 'class="lu-ico lu-spin"') + busy;
   show(out, '');
   try {
     await fn();
@@ -25,20 +32,25 @@ async function run(button, out, busy, fn) {
     show(out, e.message, true);
   } finally {
     button.disabled = false;
-    button.textContent = label;
+    button.innerHTML = label;
   }
 }
 
 function addReload(out) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = '重新載入編輯器';
-  b.style.marginTop = '6px';
+  b.className = 'lu-btn lu-btn--sm';
+  b.innerHTML = window.LarchIcons.icon('refresh-cw', 16) + '重新載入編輯器';
+  b.style.marginTop = '10px';
   b.addEventListener('click', reloadEditor);
   out.append('\n', b);
 }
 
-$('#close').addEventListener('click', () => standalone ? window.close() : parent.postMessage({ type: 'lp-tools:close' }, location.origin));
+// 單獨開的頁面（桌面程式從選單打開）關閉＝回編輯器；不能用 window.close()，那會把桌面程式的主視窗整個關掉
+const closePanel = () => standalone ? location.assign('/studio') : parent.postMessage({ type: 'lp-tools:close' }, location.origin);
+$('#close').addEventListener('click', closePanel);
+addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
+if (standalone) { $('#close').innerHTML = window.LarchIcons.icon('arrow-left', 16) + '回到編輯器'; $('#bar-hint').textContent = 'Esc 也可以回去'; }
 
 $('#pull-assets').addEventListener('click', e => run(e.target, $('#pull-out'), '下載中…', async () => {
   const r = await post('/api/lp/assets/pull');
@@ -101,5 +113,8 @@ $('#pull').addEventListener('click', e => run(e.target, $('#cloud-out'), '拉取
   $('#image-status').textContent = info.image.configured
     ? '已開啟：編輯器裡的 AI 生圖會送到 .11 的 codex-image，產出存進專案資料夾的 media/ai/。'
     : info.image.error;
-  $('#config').textContent = `設定檔：${info.configPath}　專案檔：${info.projectPath}${info.hasKey ? '' : '　（沒有 Larch API 金鑰，雲端功能用不了）'}`;
+  $('#image-note').className = 'lu-note ' + (info.image.configured ? 'lu-note--ok' : 'lu-note--warn');
+  $('#image-note').querySelector('[data-icon]').innerHTML = window.LarchIcons.icon(info.image.configured ? 'check' : 'triangle-alert', 17);
+  $('#config').textContent = `設定檔：${info.configPath}\n專案檔：${info.projectPath}${info.hasKey ? '' : '\n沒有 Larch API 金鑰，雲端功能用不了'}`;
+  $('#config').style.whiteSpace = 'pre-line';
 })();

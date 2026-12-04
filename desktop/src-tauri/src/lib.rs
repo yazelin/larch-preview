@@ -12,8 +12,7 @@ use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
@@ -73,6 +72,12 @@ fn key_ok() -> bool {
 }
 
 fn recent_file(app: &AppHandle) -> PathBuf {
+    // --selftest 時外殼設了 LSL_CONFIG_DIR 指到暫存目錄，測試開過的專案不進使用者的最近清單
+    if let Ok(d) = std::env::var("LSL_CONFIG_DIR") {
+        if !d.is_empty() {
+            return PathBuf::from(d).join("recent.json");
+        }
+    }
     app.path().app_config_dir().unwrap_or_else(|_| home().join(".config/larch-studio-local")).join("recent.json")
 }
 
@@ -351,58 +356,12 @@ fn open_or_report(app: &AppHandle, path: &Path) {
 
 // ---------- 選單 ----------
 
-fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let mut recent = SubmenuBuilder::new(app, "最近開啟");
-    let list = load_recent(app);
-    if list.is_empty() {
-        recent = recent.item(&MenuItemBuilder::with_id("recent_none", "（還沒有）").enabled(false).build(app)?);
-    }
-    for (i, p) in list.iter().enumerate() {
-        let path = Path::new(p);
-        let label = format!("{}　{}", project_name(path), path.parent().map(|d| d.display().to_string()).unwrap_or_default());
-        recent = recent.item(&MenuItemBuilder::with_id(format!("recent_{i}"), label).enabled(path.is_file()).build(app)?);
-    }
-    let recent = recent.build()?;
-    let has = app.state::<AppState>().project.lock().unwrap().is_some();
-
-    let file = SubmenuBuilder::new(app, "檔案")
-        .item(&MenuItemBuilder::with_id("launcher", "專案清單").accelerator("CmdOrCtrl+Shift+O").build(app)?)
-        .item(&MenuItemBuilder::with_id("open_file", "開啟專案 JSON…").accelerator("CmdOrCtrl+O").build(app)?)
-        .item(&MenuItemBuilder::with_id("open_folder", "開啟專案資料夾…").build(app)?)
-        .item(&recent)
-        .separator()
-        .item(&MenuItemBuilder::with_id("new_project", "新建專案…").build(app)?)
-        .item(&MenuItemBuilder::with_id("download", "從 Larch 下載專案…").build(app)?)
-        .item(&MenuItemBuilder::with_id("import_zip", "匯入 zip…").build(app)?)
-        .item(&MenuItemBuilder::with_id("export_zip", "匯出 zip…").enabled(has).build(app)?)
-        .item(&MenuItemBuilder::with_id("reveal", "在檔案管理員顯示").enabled(has).build(app)?)
-        .separator()
-        .item(&MenuItemBuilder::with_id("quit", "結束").accelerator("CmdOrCtrl+Q").build(app)?)
-        .build()?;
-    let view = SubmenuBuilder::new(app, "檢視")
-        .item(&MenuItemBuilder::with_id("view_studio", "Studio 編輯器").accelerator("CmdOrCtrl+1").enabled(has).build(app)?)
-        .item(&MenuItemBuilder::with_id("view_play", "預覽播放").accelerator("CmdOrCtrl+2").enabled(has).build(app)?)
-        .item(&MenuItemBuilder::with_id("view_board", "白板（唯讀）").accelerator("CmdOrCtrl+3").enabled(has).build(app)?)
-        .separator()
-        .item(&MenuItemBuilder::with_id("reload", "重新整理").accelerator("CmdOrCtrl+R").build(app)?)
-        .item(&MenuItemBuilder::with_id("devtools", "開發者工具").accelerator("F12").build(app)?)
-        .build()?;
-    let sync = SubmenuBuilder::new(app, "同步")
-        .item(&MenuItemBuilder::with_id("sync_vendor", "更新官方前端").build(app)?)
-        .separator()
-        .item(&MenuItemBuilder::with_id("push_larch", "推回 Larch…").enabled(has).build(app)?)
-        .item(&MenuItemBuilder::with_id("push_github", "推素材到 GitHub…").enabled(has).build(app)?)
-        .build()?;
-    MenuBuilder::new(app).items(&[&file, &view, &sync]).build()
-}
-
+/// 原生選單列拿掉了（2026-12-04 改成頁面上的 Larch 風格浮動選單，見 inject.js），
+/// 專案或最近清單變了就叫目前頁面重新讀一次。
 fn rebuild_menu(app: &AppHandle) {
-    let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Ok(menu) = build_menu(&app2) {
-            let _ = app2.set_menu(menu);
-        }
-    });
+    if let Some(w) = main_window(app) {
+        let _ = w.eval("window.dispatchEvent(new Event('lsl-state'))");
+    }
 }
 
 fn handle_menu(app: &AppHandle, id: &str) {
@@ -695,7 +654,8 @@ async fn run_sync_cmd(app: AppHandle) {
 
 #[tauri::command]
 async fn menu_action(app: AppHandle, id: String) {
-    handle_menu(&app, &id);
+    // 開檔對話框會擋住，放到自己的執行緒，跟原本原生選單的做法一樣
+    std::thread::spawn(move || handle_menu(&app, &id));
 }
 
 /// 注入到 serve.py 頁面的程式回報狀態（studio 卡片畫好了、存檔撞到 409）
@@ -784,6 +744,9 @@ fn selftest(app: AppHandle, a: PathBuf, b: PathBuf) {
     let last_pid = current_pid(&app);
     println!("{}", json!({ "selftest": if ok { "pass" } else { "fail" }, "lastServePid": last_pid }));
     stop_serve(&app);
+    if let Ok(d) = std::env::var("LSL_CONFIG_DIR") {
+        let _ = std::fs::remove_dir_all(d);
+    }
     app.exit(if ok { 0 } else { 1 });
 }
 
@@ -795,6 +758,15 @@ pub fn run() {
         Some(i) if args.len() >= i + 3 => Some((PathBuf::from(&args[i + 1]), PathBuf::from(&args[i + 2]))),
         _ => None,
     };
+    if selftest_args.is_some() {
+        // 自我測試開的專案、匯入的 zip 都放暫存目錄，不進使用者的最近清單與 ~/LarchProjects
+        let tmp = std::env::temp_dir().join(format!("larch-studio-selftest-cfg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("LSL_CONFIG_DIR", &tmp);
+        if std::env::var_os("LARCH_PROJECTS_DIR").is_none() {
+            std::env::set_var("LARCH_PROJECTS_DIR", tmp.join("projects"));
+        }
+    }
     let open_arg = if selftest_args.is_none() { args.iter().find(|a| !a.starts_with("--")).cloned() } else { None };
 
     let app = tauri::Builder::default()
@@ -816,12 +788,6 @@ pub fn run() {
                 .initialization_script(INJECT)
                 .on_page_load(|_w, p| eprintln!("[load] {:?} {}", p.event(), p.url()))
                 .build()?;
-            handle.set_menu(build_menu(&handle)?)?;
-            handle.on_menu_event(|app, ev| {
-                let id = ev.id().0.clone();
-                let app = app.clone();
-                std::thread::spawn(move || handle_menu(&app, &id));
-            });
             if let Some((a, b)) = selftest_args.clone() {
                 std::thread::spawn(move || selftest(handle, a, b));
             } else if let Some(p) = open_arg.clone() {

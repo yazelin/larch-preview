@@ -1,0 +1,11 @@
+[Desktop Entry]
+Categories={{categories}}
+Comment=本機版 Larch Studio：用官方編輯器改本機專案，不用登入
+Exec={{exec}}
+StartupWMClass={{exec}}
+Icon={{icon}}
+Name=Larch 本機工作室
+GenericName=Larch 本機工作室
+Keywords=larch;studio;visual novel;
+Terminal=false
+Type=Application

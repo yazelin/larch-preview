@@ -4,152 +4,217 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Larch 本機工作室</title>
+<link rel="stylesheet" href="larch-ui.css">
+<script src="icons.js"></script>
 <style>
-  :root { --ink:#1d2b24; --muted:#5d6b64; --line:#d9dfd9; --paper:#f6f4ee; --card:#fff; --accent:#2d5a45; --warn:#9a5b00; --err:#b3261e; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.6 system-ui,"Noto Sans TC",sans-serif; color:var(--ink); background:var(--paper); }
-  main { max-width: 980px; margin: 0 auto; padding: 32px 28px 48px; }
-  header { display:flex; align-items:center; gap:14px; margin-bottom: 20px; }
-  header img { width:44px; height:44px; }
-  h1 { font-size: 22px; margin:0; }
-  header p { margin:0; color:var(--muted); font-size:13px; }
-  .notice { border-radius:10px; padding:12px 16px; margin-bottom:16px; display:flex; gap:12px; align-items:center; justify-content:space-between; }
-  .notice.warn { background:#fff4e0; border:1px solid #f0d29a; color:var(--warn); }
-  .notice.err { background:#fde8e6; border:1px solid #f2b8b2; color:var(--err); }
-  .grid { display:grid; grid-template-columns: 1.4fr 1fr; gap:20px; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
-  h2 { font-size:15px; margin:0 0 12px; }
-  ul.recent { list-style:none; margin:0; padding:0; }
-  ul.recent li { display:flex; align-items:center; gap:8px; border-top:1px solid var(--line); }
-  ul.recent li:first-child { border-top:0; }
-  ul.recent button.open { flex:1; text-align:left; background:none; border:0; padding:10px 6px; font:inherit; color:inherit; cursor:pointer; border-radius:8px; }
-  ul.recent button.open:hover, ul.recent button.open:focus-visible { background:#eef3ef; outline:none; }
-  ul.recent .name { display:block; font-weight:600; }
-  ul.recent .dir { display:block; font-size:12px; color:var(--muted); word-break:break-all; }
-  ul.recent .missing { color:var(--muted); text-decoration:line-through; }
-  button.x { background:none; border:0; color:var(--muted); cursor:pointer; padding:6px 8px; border-radius:6px; font:inherit; font-size:13px; }
-  button.x:hover { background:#f1efe8; }
-  .empty { color:var(--muted); font-size:14px; }
-  .actions { display:flex; flex-direction:column; gap:10px; }
-  .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid var(--line); background:#fff; border-radius:8px; padding:9px 14px; font:inherit; cursor:pointer; color:var(--ink); }
-  .btn:hover { background:#f3f6f3; }
-  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .btn.primary:hover { background:#244a39; }
-  .btn:disabled { opacity:.5; cursor:not-allowed; }
-  form { display:flex; gap:8px; }
-  form input { flex:1; min-width:0; border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
-  label.hint { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
-  .drop { margin-top:14px; border:2px dashed var(--line); border-radius:10px; padding:18px; text-align:center; color:var(--muted); font-size:14px; }
-  .drop.over { border-color:var(--accent); background:#eef3ef; color:var(--accent); }
-  #status { min-height: 22px; margin-top: 14px; font-size: 14px; }
-  #status.err { color:var(--err); }
-  footer { margin-top:24px; font-size:12px; color:var(--muted); }
-  code { font-size:12px; background:#efece4; padding:1px 5px; border-radius:4px; }
+  html, body { margin: 0; min-height: 100%; background: var(--lu-bg); }
+  body { font: 400 14px/1.6 var(--lu-font); }
+
+  /* 上方列：跟官方編輯器的浮動工具列同一種白色膠囊 */
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 16px 24px;
+    background: linear-gradient(var(--lu-bg) 70%, rgba(245, 245, 242, 0)); }
+  .brand { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px 0 8px; }
+  .brand img { width: 34px; height: 34px; border-radius: 9px; }
+  .brand b { font: 800 15px/1.2 var(--lu-font); display: block; }
+  .brand small { font: 400 12px/1.3 var(--lu-font); color: var(--lu-muted); display: block; }
+  .topbar .spacer { flex: 1; }
+
+  main { max-width: 1180px; margin: 0 auto; padding: 4px 24px 40px; }
+  .notices { display: grid; gap: 10px; margin-bottom: 18px; }
+  .notices .lu-note { align-items: center; }
+  .notices .lu-note span { flex: 1; }
+
+  h1 { font: 800 26px/1.25 var(--lu-font); margin: 6px 0 6px; letter-spacing: -.01em; }
+  .lead { margin: 0 0 22px; color: var(--lu-muted); font-size: 13px; }
+
+  /* 四個開始方式 */
+  .starts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }
+  .start { display: flex; flex-direction: column; gap: 12px; padding: 18px; min-height: 176px; border-radius: var(--lu-radius-card);
+    background: #fff; border: 1px solid var(--lu-line); box-shadow: 0 1px 0 rgba(24, 24, 20, .02); }
+  .start .lu-head { margin: 0; }
+  .start .grow { flex: 1; }
+  .start form { display: grid; gap: 8px; }
+  .drop { border: 1.5px dashed var(--lu-line-strong); border-radius: 12px; padding: 12px; text-align: center; color: var(--lu-muted);
+    font: 700 12px/1.5 var(--lu-font); cursor: pointer; background: #fbfbfa; }
+  .drop:hover { border-color: var(--lu-control); color: var(--lu-ink); }
+  .drop:focus-visible { outline: 3px solid #b9b9ff; outline-offset: 2px; }
+
+  /* 最近開啟：卡片格 */
+  .section-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; }
+  .section-head h2 { font: 800 17px/1.3 var(--lu-font); margin: 0; }
+  .section-head span { color: var(--lu-muted); font-size: 12px; }
+  .recent { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .recent li { position: relative; }
+  .proj { display: grid; grid-template-rows: 112px auto; width: 100%; padding: 0; border: 1px solid var(--lu-line); border-radius: var(--lu-radius-card);
+    background: #fff; color: inherit; text-align: left; cursor: pointer; overflow: hidden; font: inherit; transition: box-shadow .15s, border-color .15s, transform .15s; }
+  .proj:hover { border-color: var(--lu-line-strong); box-shadow: var(--lu-shadow-panel); transform: translateY(-1px); }
+  .proj:focus-visible { outline: 3px solid #b9b9ff; outline-offset: 2px; }
+  .proj:disabled { cursor: not-allowed; transform: none; box-shadow: none; }
+  .cover { display: flex; align-items: center; justify-content: center; background: #f1f1ee; color: #a5a69f;
+    background-image: radial-gradient(#e2e2dc 1px, transparent 1px); background-size: 14px 14px; }
+  .cover .initial { width: 54px; height: 54px; border-radius: 15px; display: flex; align-items: center; justify-content: center;
+    background: var(--lu-black); color: #fff; font: 800 22px/1 var(--lu-font); box-shadow: var(--lu-shadow-float); }
+  .proj:disabled .cover .initial { background: #c8c8c2; box-shadow: none; }
+  .meta { padding: 12px 14px 14px; min-width: 0; }
+  .meta .name { display: block; font: 800 14px/1.4 var(--lu-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta .dir { display: block; font: 400 11px/1.5 var(--lu-mono); color: var(--lu-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .meta .lu-tag { margin-top: 8px; }
+  .remove { position: absolute; right: 10px; top: 10px; background: rgba(255,255,255,.92); border: 1px solid var(--lu-line); width: 32px; height: 32px; opacity: 0; transition: opacity .12s; }
+  .recent li:hover .remove, .remove:focus-visible { opacity: 1; }
+  .recent li { display: grid; }
+  .proj { height: 100%; grid-template-rows: 112px 1fr; }
+  .empty { display: flex; gap: 14px; align-items: center; padding: 22px; border: 1.5px dashed var(--lu-line-strong); border-radius: var(--lu-radius-card);
+    color: var(--lu-muted); font-size: 13px; background: #fbfbfa; }
+
+  footer { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--lu-muted); font-size: 12px; }
+  footer span { display: inline-flex; gap: 6px; align-items: center; }
+
+  #status { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20; }
+  #status:empty { display: none; }
+
+  /* 拖檔進視窗時整面提示 */
+  .dropzone { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(245, 245, 242, .82); }
+  .dropzone.on { display: flex; }
+  .dropzone div { display: grid; justify-items: center; gap: 10px; padding: 34px 44px; border: 2px dashed var(--lu-black); border-radius: 22px; background: #fff;
+    font: 800 15px/1.4 var(--lu-font); box-shadow: var(--lu-shadow-panel); }
+
+  @media (max-width: 1080px) { .starts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
-<body>
+<body class="lu">
+<header class="topbar">
+  <div class="lu-toolbar brand-bar">
+    <span class="brand"><img src="icon.png" alt=""><span><b>Larch 本機工作室</b><small>官方編輯器・本機專案・不用登入</small></span></span>
+  </div>
+  <span class="spacer"></span>
+  <div class="lu-toolbar">
+    <button class="lu-tool" id="sync-vendor" type="button" data-icon="refresh-cw" title="從 larch.ink 下載最新的官方前端">更新官方前端</button>
+  </div>
+</header>
+
 <main>
-  <header>
-    <img src="icon.png" alt="">
-    <div>
-      <h1>Larch 本機工作室</h1>
-      <p>在本機用 Larch 官方編輯器改專案，不用登入；專案檔就在你的電腦裡。</p>
-    </div>
-  </header>
+  <div class="notices" id="notices"></div>
 
-  <div id="notices"></div>
+  <h1>專案</h1>
+  <p class="lead">專案檔放在你的電腦裡，用 Larch 官方編輯器直接改；存檔前會自動備份。</p>
 
-  <div class="grid">
-    <section aria-labelledby="h-recent">
-      <h2 id="h-recent">最近開啟</h2>
-      <ul class="recent" id="recent"></ul>
-      <p class="empty" id="recent-empty" hidden>還沒有開過專案。從右邊開啟、新建或下載一個。</p>
+  <div class="starts">
+    <section class="start" aria-labelledby="t-open">
+      <div class="lu-head"><span class="lu-badge" data-icon="folder-open"></span><h3 class="lu-title" id="t-open">開啟專案</h3><p class="lu-desc">選專案 JSON，或整個專案資料夾。</p></div>
+      <span class="grow"></span>
+      <button class="lu-btn lu-btn--primary lu-btn--block" id="open-file" type="button" data-icon="file-json">開啟專案 JSON</button>
+      <button class="lu-btn lu-btn--block" id="open-folder" type="button" data-icon="folder">開啟資料夾</button>
     </section>
 
-    <section aria-labelledby="h-open">
-      <h2 id="h-open">開啟專案</h2>
-      <div class="actions">
-        <button class="btn primary" id="open-file">開啟專案 JSON…</button>
-        <button class="btn" id="open-folder">開啟專案資料夾…</button>
-      </div>
-
-      <label class="hint" for="new-name">新建空專案</label>
+    <section class="start" aria-labelledby="t-new">
+      <div class="lu-head"><span class="lu-badge" data-icon="plus"></span><h3 class="lu-title" id="t-new">新建專案</h3><p class="lu-desc">建一個空白專案，放在專案資料夾。</p></div>
+      <span class="grow"></span>
       <form id="new-form">
-        <input id="new-name" placeholder="專案名稱" autocomplete="off">
-        <button class="btn" type="submit">建立</button>
+        <input class="lu-input" id="new-name" placeholder="專案名稱" autocomplete="off" aria-label="新專案名稱">
+        <button class="lu-btn lu-btn--block" type="submit" data-icon="plus">建立</button>
       </form>
+    </section>
 
-      <label class="hint" for="dl-id">從 Larch 下載（專案 ID，例如 project-xxxx）</label>
+    <section class="start" aria-labelledby="t-dl">
+      <div class="lu-head"><span class="lu-badge" data-icon="cloud-download"></span><h3 class="lu-title" id="t-dl">從 Larch 下載</h3><p class="lu-desc">用專案 ID 或編輯器網址抓一份到本機。</p></div>
+      <span class="grow"></span>
       <form id="dl-form">
-        <input id="dl-id" placeholder="project-…" autocomplete="off">
-        <button class="btn" type="submit" id="dl-btn">下載</button>
+        <input class="lu-input" id="dl-id" placeholder="project-…" autocomplete="off" aria-label="Larch 專案 ID">
+        <button class="lu-btn lu-btn--block" type="submit" id="dl-btn" data-icon="download">下載</button>
       </form>
+    </section>
 
-      <div class="drop" id="drop" tabindex="0" role="button" aria-label="匯入 zip：拖進來或按這裡選檔">把專案 zip 拖到這裡匯入，或按這裡選檔</div>
-      <div id="status" role="status" aria-live="polite"></div>
+    <section class="start" aria-labelledby="t-zip">
+      <div class="lu-head"><span class="lu-badge" data-icon="file-archive"></span><h3 class="lu-title" id="t-zip">匯入 zip</h3><p class="lu-desc">別人傳來的專案包，匯入後直接打開。</p></div>
+      <span class="grow"></span>
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="匯入 zip：拖進來或按這裡選檔">把 zip 拖進視窗<br>或按這裡選檔</div>
     </section>
   </div>
+
+  <div class="section-head"><h2>最近開啟</h2><span id="recent-count"></span></div>
+  <ul class="recent" id="recent"></ul>
+  <div class="empty" id="recent-empty" hidden><span class="lu-badge" data-icon="clock"></span>還沒有開過專案。從上面開啟、新建、下載或匯入一個。</div>
 
   <footer id="footer"></footer>
 </main>
 
+<div id="status" role="status" aria-live="polite"></div>
+<div class="dropzone" id="dropzone" aria-hidden="true"><div><span data-icon="file-archive" data-icon-size="30"></span>放開就匯入這個 zip</div></div>
+
 <script>
 const { invoke } = window.__TAURI__.core;
+const I = window.LarchIcons;
 const $ = (id) => document.getElementById(id);
-const status = (text, err) => { $('status').textContent = text || ''; $('status').className = err ? 'err' : ''; };
+I.hydrate();
+
+function status(text, kind) {
+  const box = $('status');
+  if (!text) { box.innerHTML = ''; return; }
+  const ico = kind === 'err' ? 'circle-alert' : kind === 'busy' ? 'loader-circle' : 'check';
+  box.innerHTML = `<div class="lu-toast lu-toast--${kind === 'err' ? 'danger' : 'info'}">${I.icon(ico)}<span></span>` +
+    (kind === 'err' ? `<button class="lu-icon-btn" type="button" aria-label="關閉訊息">${I.icon('x', 16)}</button>` : '') + '</div>';
+  box.querySelector('span').textContent = text;
+  if (kind === 'busy') box.querySelector('.lu-ico').classList.add('lu-spin');
+  const x = box.querySelector('button');
+  if (x) x.onclick = () => status('');
+}
 
 async function busy(label, fn) {
   document.querySelectorAll('button').forEach((b) => b.disabled = true);
-  status(label);
+  if (label) status(label, 'busy');
   try { await fn(); status(''); }
-  catch (e) { status(String(e), true); }
+  catch (e) { status(String(e), 'err'); }
   finally { document.querySelectorAll('button').forEach((b) => b.disabled = false); refresh(); }
 }
 
 function notice(kind, html, action) {
   const d = document.createElement('div');
-  d.className = 'notice ' + kind;
-  const span = document.createElement('span');
-  span.innerHTML = html;
-  d.appendChild(span);
+  d.className = 'lu-note lu-note--' + kind;
+  d.innerHTML = I.icon(kind === 'danger' ? 'circle-alert' : 'triangle-alert') + '<span></span>';
+  d.querySelector('span').innerHTML = html;
   if (action) {
     const b = document.createElement('button');
-    b.className = 'btn';
-    b.textContent = action.label;
+    b.className = 'lu-btn lu-btn--sm';
+    b.type = 'button';
+    b.innerHTML = I.icon(action.icon || 'download') + action.label;
     b.onclick = action.run;
     d.appendChild(b);
   }
   $('notices').appendChild(d);
 }
 
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 async function refresh() {
   const info = await invoke('env_info');
   $('notices').innerHTML = '';
-  if (!info.repoOk) notice('err', `找不到 larch-preview：<code>${info.repo}</code>。先 clone 到那裡，或設環境變數 <code>LARCH_PREVIEW_DIR</code>。`);
-  else if (!info.vendorOk) notice('warn', '還沒有官方前端快取，第一次要先下載（約 26 MB，6 到 10 分鐘）。', { label: '下載官方前端', run: () => invoke('run_sync_cmd') });
-  if (!info.keyOk) { $('dl-btn').title = '找不到 Larch API 金鑰（~/.config/larch/key 或 LARCH_API_KEY）'; }
+  if (!info.repoOk) notice('danger', `找不到 larch-preview：<code class="lu-code">${esc(info.repo)}</code>。先 clone 到那裡，或設環境變數 <code class="lu-code">LARCH_PREVIEW_DIR</code>。`);
+  else if (!info.vendorOk) notice('warn', '還沒有官方前端快取，第一次要先下載（約 26 MB，6 到 10 分鐘）。', { label: '下載官方前端', icon: 'download', run: () => invoke('run_sync_cmd') });
+  $('dl-btn').title = info.keyOk ? '' : '找不到 Larch API 金鑰（~/.config/larch/key 或 LARCH_API_KEY）';
 
   const ul = $('recent');
   ul.innerHTML = '';
   $('recent-empty').hidden = info.recent.length > 0;
+  $('recent-count').textContent = info.recent.length ? `${info.recent.length} 個` : '';
   for (const r of info.recent) {
     const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.className = 'open';
-    b.disabled = !r.exists;
-    b.innerHTML = `<span class="name ${r.exists ? '' : 'missing'}"></span><span class="dir"></span>`;
-    b.querySelector('.name').textContent = r.name + (r.exists ? '' : '（檔案不見了）');
-    b.querySelector('.dir').textContent = r.dir || r.path;
-    b.onclick = () => busy('正在開啟…', () => invoke('open_path', { path: r.path }));
-    const x = document.createElement('button');
-    x.className = 'x';
-    x.textContent = '移除';
+    const initial = (r.name || '?').trim().charAt(0) || '?';
+    li.innerHTML = `<button class="proj" type="button" ${r.exists ? '' : 'disabled'}>
+        <span class="cover"><span class="initial">${esc(initial)}</span></span>
+        <span class="meta"><span class="name"></span><span class="dir"></span>${r.exists ? '' : '<span class="lu-tag lu-tag--danger">檔案不見了</span>'}</span>
+      </button>
+      <button class="lu-icon-btn remove" type="button">${I.icon('trash-2', 16)}</button>`;
+    li.querySelector('.name').textContent = r.name;
+    li.querySelector('.dir').textContent = r.dir || r.path;
+    li.querySelector('.proj').title = r.path;
+    li.querySelector('.proj').onclick = () => busy('正在開啟 ' + r.name + '…', () => invoke('open_path', { path: r.path }));
+    const x = li.querySelector('.remove');
     x.setAttribute('aria-label', '從清單移除 ' + r.name);
+    x.title = '從清單移除（不會刪檔案）';
     x.onclick = async () => { await invoke('remove_recent', { path: r.path }); refresh(); };
-    li.append(b, x);
     ul.appendChild(li);
   }
-  $('footer').innerHTML = `larch-preview：<code></code>　新專案放在：<code></code>`;
+  $('footer').innerHTML = `<span>${I.icon('hard-drive-download', 14)}larch-preview：<code class="lu-code"></code></span><span>${I.icon('folder', 14)}新專案放在：<code class="lu-code"></code></span>`;
   const codes = $('footer').querySelectorAll('code');
   codes[0].textContent = info.repo;
   codes[1].textContent = info.projectsRoot;
@@ -157,25 +222,28 @@ async function refresh() {
 
 $('open-file').onclick = () => busy('', () => invoke('pick_open', { kind: 'file' }));
 $('open-folder').onclick = () => busy('', () => invoke('pick_open', { kind: 'folder' }));
-$('new-form').onsubmit = (e) => { e.preventDefault(); const name = $('new-name').value.trim() || '新專案'; busy('正在建立…', () => invoke('new_project', { name })); };
+$('sync-vendor').onclick = () => invoke('run_sync_cmd');
+$('new-form').onsubmit = (e) => { e.preventDefault(); const name = $('new-name').value.trim() || '新專案'; busy('正在建立 ' + name + '…', () => invoke('new_project', { name })); };
 $('dl-form').onsubmit = (e) => {
   e.preventDefault();
   const id = $('dl-id').value.trim();
-  if (!id) { status('先填專案 ID', true); return; }
+  if (!id) { status('先填專案 ID', 'err'); $('dl-id').focus(); return; }
   busy('正在從 Larch 下載…', () => invoke('download_project', { id }));
 };
 
 const drop = $('drop');
 drop.onclick = () => busy('', () => invoke('menu_action', { id: 'import_zip' }));
 drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); drop.click(); } };
-drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
-drop.ondragleave = () => drop.classList.remove('over');
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('dropzone').classList.add('on'); });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('dropzone').classList.remove('on'); });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
-  drop.classList.remove('over');
+  dragDepth = 0;
+  $('dropzone').classList.remove('on');
   const f = Array.from(e.dataTransfer.files || []).find((x) => /\.zip$/i.test(x.name));
-  if (!f) { status('只收 .zip 檔', true); return; }
+  if (!f) { status('只收 .zip 檔', 'err'); return; }
   const buf = new Uint8Array(await f.arrayBuffer());
   busy('正在匯入 ' + f.name + '…', () => invoke('import_zip_bytes', buf, { headers: { 'x-name': encodeURIComponent(f.name) } }));
 });

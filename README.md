@@ -91,7 +91,9 @@ serve.py 開著時，用瀏覽器打開 `http://127.0.0.1:8790/studio`，就是 
 
 ### 本機工具
 
-編輯器左下角的「本機工具」按鈕（試玩時自動收起來）打開一個面板：
+編輯器左下角的「本機工具」按鈕（緊貼官方「回饋｜AI 協助」那顆，試玩時自動收起來）打開一個面板。版型照官方「設定」視窗：左邊分類、右邊內容，Esc 或點外面灰底都能關。分類有：
+
+- **AI 生圖**：顯示編輯器的生圖目前送到哪裡（見上面的設定檔）。
 
 - **素材抓回本機**：專案裡 jsDelivr、R2、Larch 的網址全部下載到 `media/remote/`，改成相對路徑。已經在本機的 jsDelivr 檔直接指回原檔，不重抓。
 - **推上 GitHub**：專案資料夾裡的圖轉成 WebP、長邊縮到 1920，分批推成孤兒 tag（每個 40 MB 以內，jsDelivr 單一 repo 有 50 MB 上限；tag 名稱不以 v＋數字開頭，免得被當成版本號）。每個網址都打過、回 200 才改專案檔。repo 會公開，推之前會再問一次。
@@ -104,7 +106,7 @@ python3 -m lp.assets pull path/to/project.json
 python3 -m lp.assets publish path/to/project.json --repo 帳號/repo [--prefix assets]
 ```
 
-桌面程式的「推回 Larch」「推素材到 GitHub」選單，打開的是同一個面板的這兩區（`GET /api/lp/desktop/capabilities`）。
+桌面程式專案選單的「推回 Larch」「推素材到 GitHub」，打開的是同一個面板的這兩區，整頁顯示，「回到編輯器」或 Esc 回去（`GET /api/lp/desktop/capabilities`）。
 
 ### 版本紀錄
 
@@ -135,24 +137,29 @@ ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖�
 ```bash
 cd ~/larch-preview/desktop/src-tauri
 cargo tauri build                    # 需要 Rust、tauri-cli 2、libwebkit2gtk-4.1-dev
-sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.1_amd64.deb
 ```
 
-裝好後應用程式選單有「larch-studio-local」，也可以在終端機打 `larch-studio-local`，或直接帶專案路徑 `larch-studio-local path/to/project.json`。不想安裝就跑 `target/release/bundle/appimage/` 裡的 AppImage。
+裝好後應用程式選單有「Larch 本機工作室」，也可以在終端機打 `larch-studio-local`，或直接帶專案路徑 `larch-studio-local path/to/project.json`。不想安裝就跑 `target/release/bundle/appimage/` 裡的 AppImage。
 
 ### 功能
 
 - **專案清單**：最近開過的專案、開啟專案 JSON 或資料夾、新建空專案、從 Larch 下載專案（填專案 ID，金鑰照 `~/.config/larch/key` 或 `LARCH_API_KEY`）、匯入 zip。新建、下載、匯入的專案放在 `~/LarchProjects/`。
 - **拖放 zip 匯入**：把專案 zip 拖進視窗（專案清單或編輯器畫面都可以），就解開成新專案並打開。拖進圖片等其他檔案時照常交給編輯器。
-- **匯出 zip**：「檔案 > 匯出 zip」把專案資料夾打包，不含 `.studio-backups/`、`feedback/` 和 `.bak` 備份檔。
-- **切換專案**：選單「檔案 > 最近開啟」或專案清單。切換時先停掉舊的 serve.py 再開新的。同一個專案每次用同一個埠（由路徑算出，20000 到 28999），編輯器存在瀏覽器裡的偏好與草稿才不會每次歸零。
-- **檢視**：Studio 編輯器（Ctrl+1）、預覽播放（Ctrl+2）、白板唯讀（Ctrl+3）、重新整理（Ctrl+R）、開發者工具（F12）。
-- **同步**：「同步 > 更新官方前端」跑 `sync.py`，另開視窗顯示進度。第一次沒有前端快取時，專案清單上方會提示並提供同一顆按鈕。
-- **存檔衝突提示**：專案檔在編輯器打開後被外部改過（VS Code、agent），編輯器存檔會被 serve.py 擋下（409）。外殼在畫面頂端提示，按「重新整理」載入最新版。
+- **匯出 zip**：專案選單的「匯出 zip」把專案資料夾打包，不含 `.studio-backups/`、`feedback/` 和 `.bak` 備份檔。
+- **切換專案**：專案選單的「最近開啟」或專案清單（Ctrl+Shift+O）。切換時先停掉舊的 serve.py 再開新的。同一個專案每次用同一個埠（由路徑算出，20000 到 28999），編輯器存在瀏覽器裡的偏好與草稿才不會每次歸零。
+- **上方浮動列**：視窗沒有傳統選單列，改成畫面上方中央一條跟官方工具列同樣式的浮動列，在編輯器裡會自動擺在官方左上工具列與右上播放鈕之間，視窗窄時收成只剩圖示。左邊是專案名稱，點開是專案選單（專案清單、開啟專案、最近開啟、匯出 zip、在檔案管理員顯示、推回 Larch、推素材到 GitHub、更新官方前端、重新整理、開發者工具、結束），方向鍵可以移動、Esc 關掉；右邊是編輯、預覽、白板三顆切換鈕，在編輯器裡還有「本機工具」。
+- **快捷鍵**：編輯器 Ctrl+1、預覽播放 Ctrl+2、白板唯讀 Ctrl+3、專案清單 Ctrl+Shift+O、開啟專案 Ctrl+O、重新整理 Ctrl+R、開發者工具 F12、結束 Ctrl+Q。
+- **同步**：專案選單或專案清單右上的「更新官方前端」跑 `sync.py`，另開視窗顯示進度。第一次沒有前端快取時，專案清單上方會提示並提供同一顆按鈕。
+- **存檔衝突提示**：專案檔在編輯器打開後被外部改過（VS Code、agent），編輯器存檔會被 serve.py 擋下（409）。外殼在畫面上方跳一張白色提示卡，按「重新整理」載入最新版。
 - **視窗標題**：顯示目前專案名稱。
 - **關閉不留行程**：關視窗或 Ctrl+Q 會結束 serve.py；外殼被強制結束時，serve.py 也會跟著收到結束訊號。
 
-「同步 > 推回 Larch」「推素材到 GitHub」由 serve.py 那一側實作。外殼的約定：`GET /api/lp/desktop/capabilities` 回 `{"pushLarch": "/頁面路徑", "pushGithub": "/頁面路徑"}`，外殼就把主視窗導到那一頁；端點不存在或缺那一項時，選單顯示還沒啟用。
+專案選單的「推回 Larch」「推素材到 GitHub」由 serve.py 那一側實作。外殼的約定：`GET /api/lp/desktop/capabilities` 回 `{"pushLarch": "/頁面路徑", "pushGithub": "/頁面路徑"}`，外殼就把主視窗導到那一頁；端點不存在或缺那一項時，選單顯示還沒啟用。
+
+### 介面樣式
+
+自己做的頁面（專案清單、本機工具、預覽外框與回饋、素材庫、提示卡）共用 `shell/larch-ui.css`，顏色、圓角、陰影、字型照 Larch 編輯器實際量到的值；圖示是 `shell/icons.js`，從 lucide-static 取出用到的那幾個打包進 repo，不走 CDN。`desktop/ui/` 裡的 `larch-ui.css`、`icons.js` 是同一份的副本（外殼的專案清單不經過 serve.py），改了要一起複製，`tests/test_ui_assets.py` 會比對。
 
 ### 環境變數
 
@@ -166,12 +173,13 @@ sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.0_amd64.deb
 
 ```bash
 python3 -m pytest tests/test_desktop_helper.py       # 新建、zip 匯入匯出
-node tests/test_desktop_inject.mjs                   # 注入頁面的程式：409 提示、拖放 zip
+node tests/test_desktop_inject.mjs                   # 注入頁面的程式：409 提示、拖放 zip、浮動列與選單、快捷鍵
+python3 -m pytest tests/test_ui_assets.py           # 介面共用檔：desktop/ui 的副本、圖示齊全、沒有 emoji
 cd desktop/src-tauri && cargo test                   # 外殼的小函式
 xvfb-run -a desktop/src-tauri/target/release/larch-studio-local --selftest A/project.json B/project.json
 ```
 
-`--selftest` 不用手動操作：依序開 A、開 B、從「最近開啟」選單切回 A、匯出 zip 再匯入，每一步確認 `/studio` 白板畫出卡片、舊的 serve.py 已結束、埠沒變，結果一行一筆 JSON，最後自己關掉。跑完用 `ps` 看沒有殘留的 `serve.py`。
+`--selftest` 不用手動操作：依序開 A、開 B、從「最近開啟」選單切回 A、匯出 zip 再匯入，每一步確認 `/studio` 白板畫出卡片、舊的 serve.py 已結束、埠沒變，結果一行一筆 JSON，最後自己關掉。自我測試的最近開啟清單寫在暫存資料夾，跑完就刪，不會動到平常用的清單。跑完用 `ps` 看沒有殘留的 `serve.py`。
 
 Windows 版還沒做：外殼程式碼已避開 Linux 專屬寫法（子行程跟著結束那段只在 Linux 編譯），安裝檔與實測之後再補。
 
