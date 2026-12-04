@@ -1,8 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "local-server",
-  "description": "本機 serve.py 的頁面（/studio、預覽）只能回報頁面狀態、把拖進來的 zip 交給外殼匯入",
-  "windows": ["main"],
-  "remote": { "urls": ["http://127.0.0.1:*/*"] },
-  "permissions": ["allow-page-report", "allow-import-zip-bytes"]
+  "description": "本機 serve.py 的頁面（/studio、預覽、白板）：回報頁面狀態、把拖進來的 zip 交給外殼匯入、上方浮動選單（讀目前專案與最近清單、執行選單動作）",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/*"
+    ]
+  },
+  "permissions": [
+    "allow-page-report",
+    "allow-import-zip-bytes",
+    "allow-env-info",
+    "allow-menu-action"
+  ]
 }

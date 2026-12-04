@@ -3,23 +3,28 @@
 <head>
 <meta charset="utf-8">
 <title>更新官方前端</title>
+<link rel="stylesheet" href="larch-ui.css">
+<script src="icons.js"></script>
 <style>
-  body { margin:0; font:14px/1.6 system-ui,"Noto Sans TC",sans-serif; color:#1d2b24; background:#f6f4ee; display:flex; flex-direction:column; height:100vh; }
-  header { padding:14px 18px 8px; }
-  h1 { font-size:16px; margin:0 0 4px; }
-  #state { color:#5d6b64; }
-  #state.done { color:#2d5a45; font-weight:600; }
-  #state.err { color:#b3261e; font-weight:600; }
-  pre { flex:1; margin:0 18px 18px; padding:12px; background:#1d2b24; color:#e8efe9; border-radius:10px; overflow:auto; font:12px/1.5 ui-monospace,monospace; white-space:pre-wrap; }
+  html, body { margin: 0; height: 100%; background: var(--lu-bg); }
+  body { display: flex; flex-direction: column; gap: 14px; padding: 20px; font: 400 14px/1.6 var(--lu-font); }
+  .lu-card { padding: 18px 20px; }
+  .lu-head { margin: 0; }
+  #state { margin-top: 12px; }
+  .log { flex: 1; min-height: 0; margin: 0; padding: 14px 16px; border-radius: 16px; background: #111210; color: #e9e9e4; overflow: auto;
+    font: 400 12px/1.6 var(--lu-mono); white-space: pre-wrap; border: 1px solid #111210; }
 </style>
 </head>
-<body>
-<header>
-  <h1>更新官方前端（sync.py）</h1>
-  <div id="state" role="status" aria-live="polite">同步中，大約 6 到 10 分鐘，這個視窗可以先放著。</div>
-</header>
-<pre id="log"></pre>
+<body class="lu">
+<section class="lu-card">
+  <div class="lu-head"><span class="lu-badge" data-icon="refresh-cw"></span><h1 class="lu-title">更新官方前端</h1>
+    <p class="lu-desc">從 larch.ink 下載最新的編輯器與播放器到本機（sync.py）。大約 6 到 10 分鐘，這個視窗可以先放著。</p></div>
+  <div id="state" class="lu-note" role="status" aria-live="polite"><span data-icon="loader-circle"></span><span id="state-text">同步中…</span></div>
+</section>
+<pre class="log" id="log"></pre>
 <script>
+window.LarchIcons.hydrate();
+document.querySelector('#state .lu-ico').classList.add('lu-spin');
 const { listen } = window.__TAURI__.event;
 const log = document.getElementById('log');
 const state = document.getElementById('state');
@@ -29,8 +34,11 @@ listen('sync-log', (e) => {
 });
 listen('sync-done', (e) => {
   const ok = e.payload.code === 0;
-  state.className = ok ? 'done' : 'err';
-  state.textContent = ok ? '同步完成。主視窗用「檢視 > 重新整理」載入新版。' : `同步失敗（結束碼 ${e.payload.code}），看下面的訊息。`;
+  state.className = 'lu-note ' + (ok ? 'lu-note--ok' : 'lu-note--danger');
+  state.querySelector('[data-icon]').innerHTML = window.LarchIcons.icon(ok ? 'check' : 'circle-alert', 17);
+  document.getElementById('state-text').textContent = ok
+    ? '同步完成。回主視窗按「重新整理」（Ctrl+R）載入新版。'
+    : `同步失敗（結束碼 ${e.payload.code}），看下面的訊息。`;
 });
 </script>
 </body>

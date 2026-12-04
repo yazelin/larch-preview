@@ -27,7 +27,7 @@ function setView(board) {
   const u = new URL(location.href);
   board ? u.searchParams.set('view', 'board') : u.searchParams.delete('view');
   history.replaceState(null, '', u);
-  $('#view-toggle').textContent = board ? '播放' : '白板';
+    $('#view-toggle').setAttribute('aria-pressed', String(board));
   if (player.getAttribute('src') !== (board ? BOARD_URL : PLAY_URL)) player.src = board ? BOARD_URL : PLAY_URL;
 }
 const inBoard = () => new URL(location.href).searchParams.get('view') === 'board';
@@ -369,8 +369,8 @@ async function openSync() {
       if (info.projectId && !$('#sync-pid').value) {
         $('#sync-pid').value = info.projectId;
       }
-      $('#sync-key-summary').textContent = info.hasKey ? 'API 金鑰 (已就緒)' : 'API 金鑰 (未配置)';
-      $('#sync-status').textContent = info.hasKey ? '金鑰已就緒' : '未偵測到金鑰';
+      $('#sync-key-summary').textContent = info.hasKey ? 'API 金鑰（已就緒）' : 'API 金鑰（還沒設定）';
+      $('#sync-status').textContent = info.hasKey ? '金鑰已就緒' : '找不到金鑰';
     }
   } catch (e) {
     $('#sync-status').textContent = '';
@@ -392,14 +392,14 @@ async function handlePull() {
 
   const btn = $('#sync-pull-btn');
   btn.disabled = true;
-  btn.textContent = '拉取中…';
+  btn.querySelector('span').textContent = '拉取中…';
   $('#sync-error').hidden = true;
 
   try {
     const customKey = $('#sync-key').value.trim();
     const res = await api('/api/lp/sync/pull', { projectId: pid, apiKey: customKey || undefined });
     if (res.error) throw new Error(res.error);
-    banner(`✅ 已從 Larch 成功拉取專案（版本 Rev ${res.revision}），已備份至 .bak`);
+    banner(`已從 Larch 拉回專案（雲端版本 ${res.revision}），本機原本那份已備份成 .bak`);
     closeSync();
     reloadPlayer();
   } catch (e) {
@@ -407,7 +407,7 @@ async function handlePull() {
     $('#sync-error').hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = '⬇ 從 Larch 拉取';
+    btn.querySelector('span').textContent = '從 Larch 拉回';
   }
 }
 
@@ -420,7 +420,7 @@ async function handlePush() {
   }
   const btn = $('#sync-push-btn');
   btn.disabled = true;
-  btn.textContent = '比對中…';
+  btn.querySelector('span').textContent = '比對中…';
   $('#sync-error').hidden = true;
 
   try {
@@ -433,17 +433,17 @@ async function handlePush() {
       return;
     }
     if (!confirm(`要推到 Larch 雲端的改動（${d.title}）：\n\n${d.lines.join('\n')}\n\n確定推送？推之前本機會先備份。`)) return;
-    btn.textContent = '推送中…';
+    btn.querySelector('span').textContent = '推送中…';
     const res = await api('/api/lp/sync/push', { projectId: pid, apiKey: customKey || undefined, etag: d.etag });
     if (res.error) throw new Error(res.error);
-    banner(`✅ 已成功推送至 Larch 雲端（最新版本 Rev ${res.revision}）！`);
+    banner(`已推上 Larch 雲端（雲端版本 ${res.revision}）`);
     closeSync();
   } catch (e) {
     $('#sync-error').textContent = e.message;
     $('#sync-error').hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = '⬆ 推送至 Larch';
+    btn.querySelector('span').textContent = '推送到 Larch';
   }
 }
 

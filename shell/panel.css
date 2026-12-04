@@ -1,40 +1,47 @@
-:root {
-  --bg: #111316; --panel: #1b1e23; --line: #33373e; --text: #e8e6e1; --muted: #9a9890;
-  --accent: #d9b56b; --danger: #e07a6b;
-}
+/* 預覽外框（/）與回饋、雲端同步對話框。共用的元件與顏色在 larch-ui.css。 */
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-  font: 14px/1.6 system-ui, "Noto Sans TC", sans-serif; }
+html, body { margin: 0; height: 100%; background: #0b0b0a; color: var(--lu-ink); font: 400 14px/1.6 var(--lu-font); }
 #player { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
-#banner { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px);
-  padding: 6px 12px; border-radius: 6px; background: rgba(20,20,20,.85); border: 1px solid var(--accent);
-  z-index: 10; pointer-events: none; }
-#banner.error { border-color: var(--danger); }
-/* 放上方中央：左上角是 RPG 地圖的血條與任務欄、右上角是播放器的關閉鈕 */
-#controls { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 10;
-  display: flex; gap: 8px; align-items: center; max-width: calc(100% - 32px); }
-#fb-open, #view-toggle, #sync-open, #lib-open { padding: 8px 14px; border-radius: 999px;
-  border: 1px solid var(--accent); background: rgba(20,20,20,.8); color: var(--accent); cursor: pointer; }
-#jump { width: auto; min-width: 0; max-width: 320px; padding: 7px 10px; border-radius: 999px;
-  border: 1px solid var(--line); background: rgba(20,20,20,.8); }
+
+/* 提示：官方編輯器那種白色小卡，放在工具列下面 */
+#banner { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); z-index: 10; pointer-events: none;
+  padding: 9px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--lu-line); box-shadow: 0 14px 40px rgba(0, 0, 0, .28);
+  font: 700 13px/1.5 var(--lu-font); color: var(--lu-ink); }
+#banner.error { color: var(--lu-danger); }
+
+/* 工具列放上方中央：左上角是 RPG 地圖的血條與任務欄、右上角是播放器的關閉鈕 */
+#controls { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 10; max-width: calc(100% - 32px); }
+#controls .jump { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 4px 0 10px; border-radius: 9px; color: var(--lu-icon); }
+#controls .jump:hover { background: var(--lu-soft); }
+#jump { height: 34px; max-width: 280px; border: 0; background: transparent; color: var(--lu-ink); font: 700 12px/1 var(--lu-font); cursor: pointer; padding: 0 4px; }
+#jump:focus-visible { outline: 3px solid #b9b9ff; outline-offset: 1px; border-radius: 6px; }
+#view-toggle[aria-pressed="true"] { background: var(--lu-black); color: #fff; }
+#view-toggle[aria-pressed="true"] .lu-ico { color: #fff; }
 body.grabbing #controls, body.grabbing #banner { visibility: hidden; }
-dialog#fb, dialog#sync-dialog { width: min(520px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto;
-  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
-dialog#fb::backdrop, dialog#sync-dialog::backdrop { background: rgba(0,0,0,.35); }
-#fb-form, #sync-form { display: grid; gap: 10px; }
-#fb-form header, #fb-form footer, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-#fb-form footer { justify-content: flex-end; }
-#fb-shot-status { color: var(--muted); font-size: 12px; margin-left: auto; }
-label { display: grid; gap: 4px; }
-#fb-staging { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-#fb-staging label { display: flex; gap: 4px; align-items: center; }
-details { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
-details > * + * { margin-top: 6px; }
-summary { cursor: pointer; color: var(--accent); }
-input, select, textarea, button { font: inherit; color: var(--text); background: var(--bg);
-  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
-button { width: auto; cursor: pointer; }
-#fb-submit { border-color: var(--accent); color: var(--accent); }
-#fb-history { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
-#fb-history .done { color: var(--text); }
-#fb-error { color: var(--danger); margin: 0; }
+
+/* 對話框：官方設定視窗的白底大圓角 */
+dialog#fb, dialog#sync-dialog { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 22px; }
+dialog#fb::backdrop, dialog#sync-dialog::backdrop { background: rgba(40, 40, 36, .45); }
+#fb-form, #sync-form { display: grid; gap: 14px; }
+.dlg-head { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; }
+.dlg-head > .lu-badge { grid-row: auto; }
+.dlg-head strong { display: block; font: 800 16px/1.3 var(--lu-font); }
+.dlg-head .lu-help { display: block; }
+#fb-form footer, #sync-form footer, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#fb-form footer { justify-content: flex-end; padding-top: 4px; border-top: 1px solid var(--lu-line); margin-top: 2px; padding-top: 14px; }
+#sync-form footer { border-top: 1px solid var(--lu-line); padding-top: 14px; }
+#sync-form footer .grow { flex: 1; }
+#fb-staging { display: flex; flex-wrap: wrap; gap: 6px; }
+#fb-staging .lu-check { position: relative; }
+details { border: 1px solid var(--lu-line); border-radius: 14px; padding: 0 14px; background: #fff; }
+details[open] { padding-bottom: 14px; }
+details > * + * { margin-top: 8px; }
+summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; height: 44px; font: 800 13px/1 var(--lu-font); color: var(--lu-ink); }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--lu-icon); border-bottom: 2px solid var(--lu-icon); transform: rotate(45deg) translateY(-3px); transition: transform .15s; }
+details[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
+#fb-history { margin: 0; padding-left: 18px; color: var(--lu-muted); font-size: 12px; }
+#fb-history:empty { display: none; }
+#fb-history .done { color: var(--lu-ink); }
+#fb-error { color: var(--lu-danger); margin: 0; font-weight: 700; font-size: 13px; }
+#sync-note, #sync-error { margin: 0; }
