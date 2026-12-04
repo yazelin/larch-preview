@@ -59,7 +59,10 @@ FIXED = {
     '/api/billing/status': BILLING,
     '/api/canvas-tips': {'enabled': False, 'items': []},
     '/api/account/asset-packs/new': {'packs': []},
-    '/api/akarion/ai/image/jobs': {'jobs': []},
+    '/api/akarion/ai/image/history': {'total': 0, 'page': 1, 'pageSize': 24, 'pages': 1, 'counts': [], 'sources': [],
+                                      'active': [], 'items': [], 'projects': []},
+    '/api/aurora-lab/access': {'access': False, 'allowed': False},   # 成人內容生圖，本機不提供
+    '/api/ai/voice/slots': {'slots': [], 'purchase': {'available': False, 'free': False}},
     '/api/notifications/collaboration-pro-popup': {'notification': None},
     '/api/feedback': {'tickets': [], 'unread': 0},
     # 卡片編輯器打開時才打的幾支
@@ -153,7 +156,8 @@ def backup(path, now=None):
     d = os.path.join(os.path.dirname(os.path.abspath(path)), BACKUP_DIR)
     os.makedirs(d, exist_ok=True)
     base = os.path.basename(path)
-    old = sorted(f for f in os.listdir(d) if f.startswith(base + '.'))
+    auto = re.compile(re.escape(base) + r'\.\d{8}-\d{6}$')   # 只算自動備份；手動建立的版本、抓素材前的備份不輪替掉
+    old = sorted(f for f in os.listdir(d) if auto.match(f))
     if old and now - os.stat(os.path.join(d, old[-1])).st_mtime < BACKUP_EVERY:
         return None
     dest = os.path.join(d, f'{base}.{time.strftime("%Y%m%d-%H%M%S", time.localtime(now))}')
@@ -166,7 +170,10 @@ def backup(path, now=None):
 
 
 def save_project(path, project):
-    """編輯器送來的是裸專案；原檔若是 {"project": …} 包裝（agent API 的格式），寫回時保留包裝。"""
+    """編輯器送來的是裸專案；原檔若是 {"project": …} 包裝（agent API 的格式），寫回時保留包裝。
+    送給編輯器時本機素材改成了 /files/<路徑>（見 assets.to_served），寫回磁碟前改回相對路徑。"""
+    from lp import assets
+    project = assets.from_served(project)
     backup(path)
     with open(path, encoding='utf-8') as f:
         doc = json.load(f)
@@ -177,6 +184,101 @@ def save_project(path, project):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+VERSION_LABELS = {'': '自動備份', 'manual': '手動建立', 'before-restore': '還原前自動保留', 'recovery': '還原前編輯器手上那份',
+                  'before-pull-assets': '素材抓回本機前', 'before-publish-assets': '素材推上 GitHub 前'}
+
+
+def _version_files(path):
+    d = os.path.join(os.path.dirname(os.path.abspath(path)), BACKUP_DIR)
+    base = os.path.basename(path)
+    pat = re.compile(re.escape(base) + r'\.(\d{8}-\d{6})(?:\.([\w-]+))?$')
+    out = []
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            m = pat.match(f)
+            if m:
+                out.append((f, m.group(1), m.group(2) or ''))
+    return d, sorted(out, key=lambda x: (x[1], x[0]), reverse=True)
+
+
+def _labels(d):
+    try:
+        with open(os.path.join(d, 'labels.json'), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def versions(path, project_id):
+    """編輯器的「版本紀錄」：列出 .studio-backups/ 裡這份專案的備份，新的在前。"""
+    d, files = _version_files(path)
+    labels = _labels(d)
+    out = []
+    for f, stamp, kind in files:
+        t = time.mktime(time.strptime(stamp, '%Y%m%d-%H%M%S'))
+        out.append({'id': f, 'projectId': project_id, 'revision': int(os.stat(os.path.join(d, f)).st_mtime * 1000),
+                    'author': 'local', 'label': labels.get(f) or VERSION_LABELS.get(kind, kind),
+                    'recovery': kind.startswith('before-'), 'auto': kind == '',
+                    'createdAt': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(t))})
+    return {'versions': out, 'nextCursor': None}
+
+
+def create_version(path, project_id, label=''):
+    d = os.path.join(os.path.dirname(os.path.abspath(path)), BACKUP_DIR)
+    os.makedirs(d, exist_ok=True)
+    name = f'{os.path.basename(path)}.{time.strftime("%Y%m%d-%H%M%S")}.manual'
+    with open(path, 'rb') as src, open(os.path.join(d, name), 'wb') as out:
+        out.write(src.read())
+    if label:
+        labels = _labels(d)
+        labels[name] = str(label)[:80]
+        with open(os.path.join(d, 'labels.json'), 'w', encoding='utf-8') as f:
+            json.dump(labels, f, ensure_ascii=False, indent=1)
+    return next(v for v in versions(path, project_id)['versions'] if v['id'] == name)
+
+
+RECOVERY_KEEP = 10
+
+
+def save_recovery(path, project):
+    """編輯器還原版本前，先把它手上那份（可能有還沒存的改動）送來保留；存成一份「還原前自動保留」。"""
+    d = os.path.join(os.path.dirname(os.path.abspath(path)), BACKUP_DIR)
+    os.makedirs(d, exist_ok=True)
+    from lp import assets
+    name = f'{os.path.basename(path)}.{time.strftime("%Y%m%d-%H%M%S")}.recovery'
+    with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+        json.dump(assets.from_served(project), f, ensure_ascii=False, indent=1)
+    old = sorted(f for f in os.listdir(d) if f.endswith('.recovery'))
+    for f in old[:-RECOVERY_KEEP]:   # 只留最近幾份，不然大專案每份好幾 MB
+        os.remove(os.path.join(d, f))
+    return {'id': name}
+
+
+def read_version(path, version_id):
+    d, files = _version_files(path)
+    if version_id not in {f for f, _, _ in files}:
+        return None
+    with open(os.path.join(d, version_id), 'rb') as f:
+        return f.read()
+
+
+def restore_version(path, version_id):
+    """還原前先把現在這份留成「還原前自動保留」，再把那份備份蓋回專案檔。"""
+    d, files = _version_files(path)
+    if version_id not in {f for f, _, _ in files}:
+        raise KeyError('找不到這個版本')
+    with open(os.path.join(d, version_id), 'rb') as src:
+        data = src.read()
+    json.loads(data)   # 壞掉的備份不要蓋回去
+    keep = os.path.join(d, f'{os.path.basename(path)}.{time.strftime("%Y%m%d-%H%M%S")}.before-restore')
+    with open(path, 'rb') as src, open(keep, 'wb') as out:
+        out.write(src.read())
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
     os.replace(tmp, path)
 
 

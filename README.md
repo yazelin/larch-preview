@@ -55,13 +55,62 @@ serve.py 開著時，用瀏覽器打開 `http://127.0.0.1:8790/studio`，就是 
 - **改了就存進本機檔**：白板拖卡、改台詞、連線、刪卡、角色工坊，都直接寫回 project.json，預覽同時跟著更新。編輯器按「播放」可以試玩，RPG 地圖卡也能玩。
 - **寫入前留備份**：專案資料夾裡的 `.studio-backups/`，十分鐘最多一份，留最近 30 份。
 - **外面改過就不蓋掉**：編輯器開著時，VS Code 或 agent 改了 project.json，編輯器下一次整份存檔會被擋下，避免蓋掉外面的修改。看到存檔失敗就重新整理頁面。
-- **離線**：編輯器的 API 全部由本機回應，不連 larch.ink。圖片、音樂如果放在 R2 或 jsDelivr，斷網時看不到，台詞和白板照樣能改。
+- **離線**：編輯器的 API 全部由本機回應，不連 larch.ink。圖片、音樂如果還放在 R2 或 jsDelivr，先用下面的「素材抓回本機」搬進專案資料夾，斷網也看得到，RPG 地圖也能玩。
 - **插件定義**：專案啟用的插件（例如 RPG 系統），第一次打開時向 larch.ink 的公開端點抓一次，存在 `vendor/larch-plugins/`，之後一天更新一次，斷網就用舊的。
 - **試玩存檔**：放在伺服器記憶體裡，關掉 serve.py 就清空，不會寫進專案檔。
 
 做法：官方前端一行不改，serve.py 只回應編輯器打的那幾支 API。專案讀寫和共同編輯協定在 `serve.py`、`lp/collab.py`，其他端點的本機假資料在 `lp/studio.py`。這些替身只回給 `/studio` 頁面，播放器（`/`、`/play/…`）照舊拿 404，行為不變。
 
-本機用不到的功能：AI 生圖、配音、上傳素材、版本紀錄、分享連結、協作者，這些都在雲端，按下去會失敗。
+### 設定檔
+
+`~/.config/larch-preview/studio.json`（環境變數 `LARCH_PREVIEW_CONFIG` 可改路徑），每次用到都重讀，改了不用重開：
+
+```json
+{
+  "image": { "provider": "dot11", "base": "https://ching-tech.ddns.net/codex-image", "quality": "high" },
+  "github": { "repo": "你的帳號/素材repo", "tagPrefix": "assets" }
+}
+```
+
+金鑰不寫進 repo：`image.key` 沒填時，依序找環境變數 `CODEX_IMAGE_KEY`、`~/.bashrc` 裡的 `CODEX_IMAGE_KEY=`。`provider` 設成 `off` 就關掉生圖。
+
+### AI 生圖
+
+編輯器「專案素材 → AI 生成」、角色工坊換表情、去背，都轉送到 .11 的 codex-image，不扣 Larch 點數。
+
+- 產出存成專案資料夾的 `media/ai/*.webp`，專案裡記相對路徑。
+- 立繪、道具、表情包先叫模型畫在純綠底上，回來自動去背、去綠邊，存成透明 WebP。
+- 排隊跟 `cg_jobs.py` 共用 `~/.cache/cg_jobs`（間隔、同時張數照那邊的設定），本機和其他產圖腳本不會一起塞給 .11。
+- 配音、影片沒有本機替代，按下去會顯示「本機版不支援」。
+
+### 上傳素材
+
+「專案素材 → 上傳素材」的檔案存進 `media/uploads/`，同名不覆蓋（自動加 -2、-3），專案裡記相對路徑。大檔走分段上傳，素材「換檔」另存新檔、舊檔留著。
+
+專案裡的相對路徑，送給編輯器與播放器時會改成 `/files/…`（RPG 地圖只認絕對網址），存回時再改回相對路徑；磁碟上的 project.json 永遠是相對路徑，搬資料夾、推 GitHub 都不受影響。
+
+### 本機工具
+
+編輯器左下角的「本機工具」按鈕（試玩時自動收起來）打開一個面板：
+
+- **素材抓回本機**：專案裡 jsDelivr、R2、Larch 的網址全部下載到 `media/remote/`，改成相對路徑。已經在本機的 jsDelivr 檔直接指回原檔，不重抓。
+- **推上 GitHub**：專案資料夾裡的圖轉成 WebP、長邊縮到 1920，分批推成孤兒 tag（每個 40 MB 以內，jsDelivr 單一 repo 有 50 MB 上限；tag 名稱不以 v＋數字開頭，免得被當成版本號）。每個網址都打過、回 200 才改專案檔。repo 會公開，推之前會再問一次。
+- **Larch 雲端**：「比對」列出雲端那份跟本機差在哪（每張白板、每張卡改了哪些欄位，濾掉 `measured`、`type: story` 這類編輯器自己補的雜訊）；確定後才能按「推送」。推送前一律拿掉 `settings.liveApiKey`；比對之後雲端又被改過就不推，要重新比對。「拉回」把雲端那份蓋回本機。
+
+以上三件改專案檔之前，都先在 `.studio-backups/` 留一份。指令列也能做：
+
+```bash
+python3 -m lp.assets pull path/to/project.json
+python3 -m lp.assets publish path/to/project.json --repo 帳號/repo [--prefix assets]
+```
+
+桌面程式的「推回 Larch」「推素材到 GitHub」選單，打開的是同一個面板的這兩區（`GET /api/lp/desktop/capabilities`）。
+
+### 版本紀錄
+
+編輯器的「版本紀錄」列出 `.studio-backups/` 裡的每一份：自動備份、自己按「記下這個版本」的、抓素材與推 GitHub 前留的。可以下載、還原；還原前目前那份會先留一份。自己記下的版本不會被自動備份的輪替刪掉。編輯器在還原前送來的「手上那份」最多留 10 份。
+
+本機用不到的功能：配音、影片生成、分享連結、協作者，這些都在雲端。
 
 編輯器存檔時，會照它自己的規則整理專案：補卡片的 `measured` 尺寸和 `type`、在 `settings` 加一組 `liveApiKey`、把插件設定的 JSON 字串換成有空格的格式。內容不變，只是推回 Larch 前用 diff 看會多出這些差異。
 
@@ -73,7 +122,7 @@ node tests/test_studio.mjs path/to/project.json [卡片id]       # 用自己的�
 ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖片，RPG 地圖要看圖時用
 ```
 
-它會實際操作一遍：打開編輯器、雙擊卡片改一句台詞、按完成、確認專案檔改了、重開頁面台詞還在、按播放進到第一張卡，並列出哪支 API 回了錯誤。
+它會實際操作一遍：打開編輯器、雙擊卡片改一句台詞、按完成、確認專案檔改了、重開頁面台詞還在、按播放進到第一張卡，再上傳一張圖、用測試自己開的假 .11 生一張圖並按「使用這張」、記下版本再還原、打開本機工具面板，最後列出哪支 API 回了錯誤、專案資料夾裡的素材有沒有載不到。生圖不會打真的 .11，不花額度。單元測試：`python3 -m pytest tests`。
 
 ## 桌面程式
 

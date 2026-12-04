@@ -418,16 +418,23 @@ async function handlePush() {
     $('#sync-error').hidden = false;
     return;
   }
-  if (!confirm(`確定要將本機專案整包推送至 Larch 雲端？\n專案 ID: ${pid}\n（動作前本機也會自動建立 .bak 備份）。`)) return;
-
   const btn = $('#sync-push-btn');
   btn.disabled = true;
-  btn.textContent = '推送中…';
+  btn.textContent = '比對中…';
   $('#sync-error').hidden = true;
 
   try {
     const customKey = $('#sync-key').value.trim();
-    const res = await api('/api/lp/sync/push', { projectId: pid, apiKey: customKey || undefined });
+    // 先比對雲端：列出差在哪幾張卡，確認了才推；比對之後雲端又被改過，伺服器會擋下
+    const d = await api('/api/lp/sync/diff', { projectId: pid, apiKey: customKey || undefined });
+    if (d.error) throw new Error(d.error);
+    if (d.diff.same) {
+      banner('內容跟雲端一樣，沒有要推的改動。');
+      return;
+    }
+    if (!confirm(`要推到 Larch 雲端的改動（${d.title}）：\n\n${d.lines.join('\n')}\n\n確定推送？推之前本機會先備份。`)) return;
+    btn.textContent = '推送中…';
+    const res = await api('/api/lp/sync/push', { projectId: pid, apiKey: customKey || undefined, etag: d.etag });
     if (res.error) throw new Error(res.error);
     banner(`✅ 已成功推送至 Larch 雲端（最新版本 Rev ${res.revision}）！`);
     closeSync();

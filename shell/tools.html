@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>本機工具</title>
+<style>
+  body { font: 14px/1.6 system-ui, "Noto Sans TC", sans-serif; margin: 0; color: #222; background: #fff; }
+  header { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid #eee; }
+  header strong { font-size: 16px; }
+  header button { margin-left: auto; }
+  main { padding: 6px 18px 18px; }
+  section { border: 1px solid #e6e6e6; border-radius: 10px; padding: 10px 14px; margin-top: 12px; }
+  h2 { font-size: 14px; margin: 0 0 6px; }
+  p { margin: 4px 0; color: #555; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  input { font: inherit; padding: 4px 8px; border: 1px solid #ccc; border-radius: 6px; min-width: 260px; }
+  button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid #bbb; background: #fafafa; cursor: pointer; }
+  button.primary { border-color: #1f6feb; color: #1f6feb; }
+  button:disabled { opacity: .5; cursor: default; }
+  .out { white-space: pre-wrap; font-size: 13px; background: #f6f6f6; border-radius: 6px; padding: 6px 10px; margin-top: 8px; }
+  .out:empty { display: none; }
+  .err { color: #c0392b; }
+  .muted { color: #888; font-size: 12px; }
+</style>
+</head>
+<body>
+<header><strong>本機工具</strong><span id="title" class="muted" style="margin-left:10px"></span><button id="close" type="button">關閉</button></header>
+<main>
+  <section id="sec-ai">
+    <h2>AI 生圖</h2>
+    <p id="image-status">讀取中…</p>
+  </section>
+
+  <section id="sec-pull">
+    <h2>素材抓回本機（離線用）</h2>
+    <p>把專案用到的 R2、jsDelivr、Larch 素材下載到專案資料夾的 media/remote/，JSON 改成相對路徑。改之前會先備份。</p>
+    <div class="row"><button id="pull-assets" class="primary" type="button">抓回本機</button></div>
+    <div id="pull-out" class="out"></div>
+  </section>
+
+  <section id="sec-github">
+    <h2>素材推上 GitHub</h2>
+    <p>本機素材轉 WebP、縮到長邊 1920，推到公開 repo 的孤兒 tag（每組 40 MB 內），JSON 改成 jsDelivr 網址。推完逐一檢查網址打得開才改 JSON。</p>
+    <div class="row"><input id="repo" placeholder="帳號/repo"><button id="publish" class="primary" type="button">推上 GitHub</button></div>
+    <div id="publish-out" class="out"></div>
+  </section>
+
+  <section id="sec-larch">
+    <h2>Larch 雲端</h2>
+    <p>先比對雲端與本機差在哪幾張卡，確認了才推。推之前本機會備份；設定裡本機產的 liveApiKey 不會推上去。</p>
+    <div class="row"><input id="pid" placeholder="project-…"></div>
+    <div class="row">
+      <button id="diff" type="button">比對</button>
+      <button id="push" class="primary" type="button" disabled>推送到 Larch</button>
+      <button id="pull" type="button">從 Larch 拉回本機</button>
+    </div>
+    <div id="cloud-out" class="out"></div>
+  </section>
+  <p class="muted" id="config"></p>
+</main>
+<script type="module" src="/shell/tools.js"></script>
+</body>
+</html>
