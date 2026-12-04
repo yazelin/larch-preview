@@ -1,5 +1,7 @@
 """把作者手上的專案 JSON 轉成 Larch 播放器吃的形狀。全部是純函式，不碰檔案。"""
 import copy
+import hashlib
+import os
 import re
 import sys
 from collections import deque
@@ -37,11 +39,21 @@ def localize_urls(value):
     return value
 
 
-def fill_defaults(project):
+def local_id(path):
+    """沒有 id 的專案用檔案的絕對路徑算一個：同一個檔案每次都一樣，不同專案不會撞。
+    以前全叫 local-project，編輯器存在瀏覽器（IndexedDB）的草稿會在兩個專案之間互相蓋掉。"""
+    real = os.path.realpath(path)
+    return 'local-' + hashlib.sha1(real.encode('utf-8')).hexdigest()[:12]
+
+
+def fill_defaults(project, path=None):
     """補上 Larch 平台建專案時本來就會有的欄位。agent 從零手寫的 JSON 常常只有 boards，
-    播放器缺這些會直接壞掉（實測：沒有 settings 讀不到 projectThumbnail、卡片沒有 position 讀不到 x）。"""
+    播放器缺這些會直接壞掉（實測：沒有 settings 讀不到 projectThumbnail、卡片沒有 position 讀不到 x）。
+    path 給了就用它算沒有 id 時的專案 id（local_id），沒給才退回 local-project。"""
     p = copy.deepcopy(project)
-    p.setdefault('id', 'local-project')
+    if not p.get('id'):
+        p['id'] = local_id(path) if path else 'local-project'
+
     p.setdefault('name', '未命名專案')
     p.setdefault('description', '')
     p.setdefault('schemaVersion', 1)

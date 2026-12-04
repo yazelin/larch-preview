@@ -149,3 +149,17 @@
 .lu-spin { animation: lu-spin 1s linear infinite; }
 @keyframes lu-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .lu-spin { animation: none; } .lu-btn { transition: none; } }
+
+/* ---------- 確認視窗（shell/confirm.js，取代 confirm()／alert()） ---------- */
+.lu-confirm { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--lu-line);
+  border-radius: 22px; background: #fff; color: var(--lu-ink); box-shadow: var(--lu-shadow-dialog); overflow: hidden; }
+.lu-confirm[open] { display: flex; flex-direction: column; }
+.lu-confirm::backdrop { background: rgba(40, 40, 36, .38); }
+.lu-confirm-body { padding: 22px 24px 8px; overflow: auto; min-height: 0; }
+.lu-confirm-title { margin: 0 0 8px; font: 800 17px/1.4 var(--lu-font); }
+.lu-confirm-msg { margin: 0; font: 400 14px/1.7 var(--lu-font); color: #33342f; white-space: pre-wrap; }
+.lu-confirm-detail { margin: 14px 0 6px; padding: 10px 12px; max-height: min(320px, 42vh); overflow: auto; border-radius: 12px;
+  background: var(--lu-soft); font: 400 12px/1.7 var(--lu-mono); color: #33342f; white-space: pre-wrap; word-break: break-word; }
+.lu-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px 20px; }
+.lu-btn--danger-solid { background: var(--lu-danger); border-color: var(--lu-danger); color: #fff; }
+.lu-btn--danger-solid:hover { background: #a92a19; }

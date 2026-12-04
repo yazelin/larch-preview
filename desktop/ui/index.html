@@ -28,7 +28,7 @@
   .lead { margin: 0 0 22px; color: var(--lu-muted); font-size: 13px; }
 
   /* 四個開始方式 */
-  .starts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }
+  .starts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-bottom: 30px; }
   .start { display: flex; flex-direction: column; gap: 12px; padding: 18px; min-height: 176px; border-radius: var(--lu-radius-card);
     background: #fff; border: 1px solid var(--lu-line); box-shadow: 0 1px 0 rgba(24, 24, 20, .02); }
   .start .lu-head { margin: 0; }
@@ -78,7 +78,6 @@
   .dropzone div { display: grid; justify-items: center; gap: 10px; padding: 34px 44px; border: 2px dashed var(--lu-black); border-radius: 22px; background: #fff;
     font: 800 15px/1.4 var(--lu-font); box-shadow: var(--lu-shadow-panel); }
 
-  @media (max-width: 1080px) { .starts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body class="lu">
@@ -238,6 +237,7 @@ let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('dropzone').classList.add('on'); });
 window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('dropzone').classList.remove('on'); });
 window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('lsl-drop-done', () => { dragDepth = 0; $('dropzone').classList.remove('on'); });
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   dragDepth = 0;

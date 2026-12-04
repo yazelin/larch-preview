@@ -267,3 +267,25 @@ class Serve(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class QuietDisconnect(unittest.TestCase):
+    """瀏覽器中途切斷連線（關分頁、重新整理）不印 traceback；真的錯誤照樣印。"""
+
+    def _server(self, exc):
+        import io, contextlib, socketserver
+        out = io.StringIO()
+        srv = serve.QuietServer.__new__(serve.QuietServer)
+        with contextlib.redirect_stderr(out):
+            try:
+                raise exc
+            except Exception:
+                srv.handle_error(None, ('127.0.0.1', 1))
+        return out.getvalue()
+
+    def test_disconnects_are_silent(self):
+        for exc in (BrokenPipeError(32, 'Broken pipe'), ConnectionResetError(104, 'reset')):
+            self.assertEqual(self._server(exc), '')
+
+    def test_real_errors_still_printed(self):
+        self.assertIn('ValueError', self._server(ValueError('boom')))

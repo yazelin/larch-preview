@@ -1,3 +1,5 @@
+import shutil
+import sys
 import io, os, tempfile, threading, time, unittest, urllib.error
 from unittest import mock
 import sync
@@ -362,3 +364,67 @@ class CrawlRetries(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SwapAndCancel(unittest.TestCase):
+    """換版：舊的先改名、新的放進來再刪舊的；中途被打斷下次啟動會還原；取消時刪掉下載到一半的 .new。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.vendor = os.path.join(self.tmp, 'vendor', 'larch')
+        os.makedirs(self.vendor)
+        with open(os.path.join(self.vendor, 'VERSION'), 'w') as f:
+            f.write('index-OLD.js\n')
+        self.patch = mock.patch.object(sync, 'VENDOR', self.vendor)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def read(self, *p):
+        with open(os.path.join(*p)) as f:
+            return f.read().strip()
+
+    def test_swap_replaces_and_cleans(self):
+        new = self.vendor + '.new'
+        os.makedirs(new)
+        with open(os.path.join(new, 'VERSION'), 'w') as f:
+            f.write('index-NEW.js\n')
+        sync.swap(new)
+        self.assertEqual(self.read(self.vendor, 'VERSION'), 'index-NEW.js')
+        self.assertFalse(os.path.exists(new) or os.path.exists(self.vendor + '.old'))
+
+    def test_recover_after_interrupted_swap(self):
+        os.rename(self.vendor, self.vendor + '.old')   # 舊的改名後、新的還沒放進來就被打斷
+        sync.recover()
+        self.assertEqual(self.read(self.vendor, 'VERSION'), 'index-OLD.js')
+
+    def test_recover_leaves_good_vendor_alone(self):
+        sync.recover()
+        self.assertEqual(self.read(self.vendor, 'VERSION'), 'index-OLD.js')
+
+    def test_cancel_during_download_keeps_old_and_removes_partial(self):
+        def fake_crawl(dest, html):
+            os.makedirs(os.path.join(dest, 'assets'))
+            with open(os.path.join(dest, 'assets', 'half.js'), 'w') as f:
+                f.write('x')
+            raise sync.Cancelled()
+        with mock.patch.object(sync, 'get', return_value=b'<script src="/assets/index-NEW.js"></script>'), \
+             mock.patch.object(sync, 'crawl_with_retries', side_effect=fake_crawl), \
+             mock.patch.object(sync.signal, 'signal'), \
+             mock.patch.object(sys, 'argv', ['sync.py']):
+            code = sync.main()
+        self.assertEqual(code, 130)
+        self.assertEqual(self.read(self.vendor, 'VERSION'), 'index-OLD.js')
+        self.assertFalse(os.path.exists(self.vendor + '.new'))
+
+    def test_sigterm_during_swap_waits(self):
+        sync._swapping, sync._pending_stop = True, False
+        try:
+            sync.on_sigterm(15, None)   # 換版中：不丟例外，只記下來
+            self.assertTrue(sync._pending_stop)
+        finally:
+            sync._swapping, sync._pending_stop = False, False
+        with self.assertRaises(sync.Cancelled):
+            sync.on_sigterm(15, None)

@@ -7,6 +7,6 @@
     "core:default", "dialog:default", "opener:default",
     "allow-env-info", "allow-open-path", "allow-pick-open", "allow-new-project", "allow-download-project",
     "allow-import-zip-path", "allow-import-zip-bytes", "allow-remove-recent", "allow-run-sync-cmd",
-    "allow-menu-action", "allow-page-report"
+    "allow-menu-action", "allow-page-report", "allow-cancel-sync"
   ]
 }

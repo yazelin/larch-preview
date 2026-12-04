@@ -32,6 +32,9 @@ struct AppState {
     serve: Mutex<Option<Serve>>,
     project: Mutex<Option<PathBuf>>,
     syncing: AtomicBool,
+    /// 跑中的 sync.py 行程 id（取消用）、使用者按了取消
+    sync_pid: Mutex<Option<u32>>,
+    sync_cancelled: AtomicBool,
     /// 自我測試時，頁面回報的 studio 載入結果送到這裡
     selftest: Mutex<Option<mpsc::Sender<Value>>>,
 }
@@ -295,6 +298,34 @@ fn current_pid(app: &AppHandle) -> Option<u32> {
 
 // ---------- 視窗 ----------
 
+// 開啟時的視窗大小：預設 1440×920，但不超過螢幕的工作區（扣掉工作列、面板），四周留一點邊。
+// 1280×800 的螢幕原本會被 1440×920 撐出去，編輯器右邊、底部工具列、小地圖都被切掉。
+const DEFAULT_SIZE: (f64, f64) = (1440.0, 920.0);
+const MIN_SIZE: (f64, f64) = (900.0, 600.0);
+const SCREEN_MARGIN: f64 = 24.0;
+
+/// 工作區（邏輯像素）放得下的視窗大小與最小大小。螢幕比最小大小還小時，最小大小也跟著縮，不讓視窗撐出螢幕。
+fn window_size_for(work_w: f64, work_h: f64) -> ((f64, f64), (f64, f64)) {
+    let avail_w = (work_w - SCREEN_MARGIN * 2.0).max(320.0);
+    let avail_h = (work_h - SCREEN_MARGIN * 2.0).max(240.0);
+    let size = (DEFAULT_SIZE.0.min(avail_w), DEFAULT_SIZE.1.min(avail_h));
+    let min = (MIN_SIZE.0.min(size.0), MIN_SIZE.1.min(size.1));
+    (size, min)
+}
+
+/// 主視窗的大小、最小大小、左上角位置（邏輯像素），依主螢幕的工作區算。
+/// 視窗建立前就算好交給 builder：建立後才 center() 的話，GTK 還不知道視窗多大，會把左上角放在螢幕正中央（Xvfb 實測）。
+fn initial_geometry(app: &tauri::App) -> Option<((f64, f64), (f64, f64), (f64, f64))> {
+    let m = app.primary_monitor().ok().flatten().or_else(|| app.available_monitors().ok()?.into_iter().next())?;
+    let scale = m.scale_factor();
+    let wa = m.work_area();
+    let (ww, wh) = (wa.size.width as f64 / scale, wa.size.height as f64 / scale);
+    let (size, min) = window_size_for(ww, wh);
+    let pos = (wa.position.x as f64 / scale + (ww - size.0) / 2.0, wa.position.y as f64 / scale + (wh - size.1) / 2.0);
+    eprintln!("[window] 工作區 {}x{}（縮放 {}），視窗 {}x{} 放在 {},{}", wa.size.width, wa.size.height, scale, size.0, size.1, pos.0, pos.1);
+    Some((size, min, pos))
+}
+
 fn main_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     app.get_webview_window("main")
 }
@@ -342,12 +373,32 @@ fn open_project(app: &AppHandle, path: &Path) -> Result<(), String> {
     navigate(app, "/studio")
 }
 
+// 訊息改用頁面裡 Larch 風格的訊息視窗（inject.js 的 __lslNotice）；GTK 原生訊息框標題、按鈕都跟介面不搭。
+// 頁面還在載入（__lslNotice 還沒定義）就等一下再試；沒有主視窗時才退回原生訊息框。
+fn notice(app: &AppHandle, kind: &str, title: &str, msg: &str, native: MessageDialogKind) {
+    if let Some(w) = main_window(app) {
+        let args = format!(
+            "{},{},{}",
+            serde_json::to_string(kind).unwrap(),
+            serde_json::to_string(title).unwrap(),
+            serde_json::to_string(msg).unwrap()
+        );
+        let js = format!(
+            "(function f(n){{if(window.__lslNotice)window.__lslNotice({args});else if(n<40)setTimeout(function(){{f(n+1)}},250);}})(0)"
+        );
+        if w.eval(&js).is_ok() {
+            return;
+        }
+    }
+    app.dialog().message(msg).title(title).kind(native).blocking_show();
+}
+
 fn error_box(app: &AppHandle, title: &str, msg: &str) {
-    app.dialog().message(msg).title(title).kind(MessageDialogKind::Error).blocking_show();
+    notice(app, "error", title, msg, MessageDialogKind::Error);
 }
 
 fn info_box(app: &AppHandle, title: &str, msg: &str) {
-    app.dialog().message(msg).title(title).kind(MessageDialogKind::Info).blocking_show();
+    notice(app, "info", title, msg, MessageDialogKind::Info);
 }
 
 fn open_or_report(app: &AppHandle, path: &Path) {
@@ -499,9 +550,12 @@ fn start_sync(app: &AppHandle) {
     std::thread::spawn(move || {
         // 等同步視窗的頁面掛好事件監聽
         std::thread::sleep(Duration::from_millis(800));
+        let st = app.state::<AppState>();
+        st.sync_cancelled.store(false, Ordering::SeqCst);
         let code = run_sync(&app);
-        app.state::<AppState>().syncing.store(false, Ordering::SeqCst);
-        let _ = app.emit_to("sync", "sync-done", json!({ "code": code, "vendorOk": vendor_ok() }));
+        let cancelled = st.sync_cancelled.swap(false, Ordering::SeqCst);
+        st.syncing.store(false, Ordering::SeqCst);
+        let _ = app.emit_to("sync", "sync-done", json!({ "code": code, "cancelled": cancelled, "vendorOk": vendor_ok() }));
     });
 }
 
@@ -521,6 +575,7 @@ fn run_sync(app: &AppHandle) -> i32 {
             return -1;
         }
     };
+    *app.state::<AppState>().sync_pid.lock().unwrap() = Some(child.id());
     let err = child.stderr.take().unwrap();
     let app2 = app.clone();
     let t = std::thread::spawn(move || {
@@ -532,7 +587,27 @@ fn run_sync(app: &AppHandle) -> i32 {
         let _ = app.emit_to("sync", "sync-log", line);
     }
     let _ = t.join();
-    child.wait().ok().and_then(|s| s.code()).unwrap_or(-1)
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    *app.state::<AppState>().sync_pid.lock().unwrap() = None;
+    code
+}
+
+/// 取消同步：送 SIGTERM 給 sync.py。sync.py 收到後刪掉下載到一半的 vendor/larch.new，
+/// 原本的 vendor/larch 不動；正在換版（兩次 rename）的那一瞬間它會先做完再結束。
+fn stop_sync(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let pid = *st.sync_pid.lock().unwrap();
+    if let Some(pid) = pid {
+        st.sync_cancelled.store(true, Ordering::SeqCst);
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
+        }
+    }
+}
+
+#[tauri::command]
+async fn cancel_sync(app: AppHandle) {
+    stop_sync(&app);
 }
 
 // ---------- 給頁面呼叫的指令 ----------
@@ -621,6 +696,82 @@ async fn import_zip_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> R
     let r = import_zip(&app, &tmp);
     let _ = std::fs::remove_dir_all(&tmpdir);
     r.map(|_| ())
+}
+
+// ---------- 拖檔進視窗 ----------
+const DROP_FILE_MAX: u64 = 25 * 1024 * 1024;
+const DROP_TOTAL_MAX: u64 = 60 * 1024 * 1024;
+
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18 & 63) as usize] as char);
+        out.push(T[(n >> 12 & 63) as usize] as char);
+        out.push(if c.len() > 1 { T[(n >> 6 & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn mime_of(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg") => "audio/ogg",
+        Some("m4a") => "audio/mp4",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 拖進視窗的檔案。zip 由外殼直接匯入（可能幾百 MB，不經過網頁）；其他檔案讀進來，
+/// 在網頁上同一個位置重新觸發一次 drop（inject.js 的 __lslNativeDrop），編輯器照常收圖片、音檔。
+fn on_file_drop(app: &AppHandle, paths: &[PathBuf], x: f64, y: f64) {
+    let Some(w) = main_window(app) else { return };
+    let zip = paths.iter().find(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("zip")));
+    let mut files = Vec::new();
+    let mut skipped = Vec::new();
+    let mut total = 0u64;
+    if zip.is_none() {
+        for p in paths.iter().filter(|p| p.is_file()) {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX);
+            if size > DROP_FILE_MAX || total + size > DROP_TOTAL_MAX {
+                skipped.push(name);
+                continue;
+            }
+            match std::fs::read(p) {
+                Ok(b) => {
+                    total += size;
+                    files.push(json!({ "name": name, "type": mime_of(p), "b64": base64(&b) }));
+                }
+                Err(_) => skipped.push(name),
+            }
+        }
+    }
+    let msg = json!({
+        "x": x, "y": y,
+        "zip": zip.map(|z| z.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+        "files": files, "skipped": skipped,
+    });
+    let _ = w.eval(&format!("window.__lslNativeDrop && window.__lslNativeDrop({msg})"));
+    if let Some(z) = zip.cloned() {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = import_zip(&app, &z) {
+                error_box(&app, "匯入失敗", &e);
+            }
+        });
+    }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -891,16 +1042,32 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             env_info, open_path, pick_open, new_project, download_project, import_zip_path,
-            import_zip_bytes, remove_recent, run_sync_cmd, menu_action, page_report, capture_view
+            import_zip_bytes, remove_recent, run_sync_cmd, menu_action, page_report, capture_view, cancel_sync
         ])
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) if window.label() == "main" => {
+                // GTK 給的是視窗內的邏輯座標，跟網頁的 CSS 像素一樣（頁面沒有縮放時）
+                on_file_drop(window.app_handle(), paths, position.x, position.y);
+            }
+            // 同步進度視窗被關掉：同步一起取消，不在背景偷偷跑
+            tauri::WindowEvent::Destroyed if window.label() == "sync" => stop_sync(window.app_handle()),
+            _ => {}
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let geo = initial_geometry(app);
+            let (size, min) = geo.map(|g| (g.0, g.1)).unwrap_or((DEFAULT_SIZE, MIN_SIZE));
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title(APP_TITLE)
-                .inner_size(1440.0, 920.0)
-                .min_inner_size(900.0, 600.0)
-                // 拖放交給網頁：編輯器自己收圖片，zip 由注入的程式攔下來匯入
-                .disable_drag_drop_handler()
+                .inner_size(size.0, size.1)
+                .min_inner_size(min.0, min.1);
+            builder = match geo {
+                Some((_, _, (x, y))) => builder.position(x, y),
+                None => builder.center(),
+            };
+            builder
+                // 拖檔進視窗由外殼接（on_file_drop）：WebKitGTK 2.52 把外部拖進來的檔案交給網頁時 files 是空的
+                // （Xvfb＋Nautilus 實測，types 只有 text/uri-list），網頁自己收不到。
                 .initialization_script(INJECT)
                 .initialization_script_for_all_frames(FRAME_KEYS)
                 .on_page_load(|_w, p| eprintln!("[load] {:?} {}", p.event(), p.url()))
@@ -925,6 +1092,29 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_matches_reference() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    #[test]
+    fn window_fits_small_and_large_screens() {
+        // 1280×800、扣掉 GNOME 頂端列約 32
+        let ((w, h), (mw, mh)) = window_size_for(1280.0, 768.0);
+        assert!(w <= 1280.0 - 2.0 * SCREEN_MARGIN && h <= 768.0 - 2.0 * SCREEN_MARGIN, "{w}x{h}");
+        assert!(mw <= w && mh <= h);
+        // 1920×1080 維持預設
+        assert_eq!(window_size_for(1920.0, 1040.0).0, DEFAULT_SIZE);
+        // 比最小大小還小的螢幕：最小大小跟著縮
+        let ((w, h), (mw, mh)) = window_size_for(800.0, 600.0);
+        assert!(w <= 800.0 && h <= 600.0 && mw <= w && mh <= h);
+    }
 
     #[test]
     fn port_from_serve_line() {

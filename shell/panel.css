@@ -18,6 +18,9 @@ html, body { margin: 0; height: 100%; background: #0b0b0a; color: var(--lu-ink);
 #view-toggle[aria-pressed="true"] { background: var(--lu-black); color: #fff; }
 #view-toggle[aria-pressed="true"] .lu-ico { color: #fff; }
 body.grabbing #controls, body.grabbing #banner { visibility: hidden; }
+/* 回饋、雲端視窗開著時遊戲凍結：換成剛截的定格畫面，播放器藏起來不再重繪（RPG 地圖一直重繪會把頁面行程吃滿，打字掉字） */
+#player-still { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; background: #111; }
+body.frozen #player { display: none; }
 /* 桌面程式：上方浮動列已經有這些功能（inject.js 把跳卡選單搬過去），預覽頁自己的工具列收起來，只留一條 */
 html.lsl-desktop #controls { display: none !important; }
 

@@ -62,7 +62,11 @@ $('#pull-assets').addEventListener('click', e => run(e.target, $('#pull-out'), '
 
 $('#publish').addEventListener('click', e => run(e.target, $('#publish-out'), '推送中…', async () => {
   const repo = $('#repo').value.trim();
-  if (!confirm(`把本機素材推到 GitHub 公開 repo ${repo || '（設定檔裡的 repo）'}？推上去的檔案任何人都看得到。`)) return;
+  if (!await window.LarchConfirm({
+    title: '把本機素材推到 GitHub？',
+    message: `要推到公開 repo ${repo || '（設定檔裡的 repo）'}。推上去的檔案任何人都看得到。`,
+    okText: '推到 GitHub', danger: true,
+  })) return;
   const r = await post('/api/lp/assets/publish', { repo });
   if (!r.files) return show($('#publish-out'), '專案裡沒有本機素材要推。');
   if (r.bad.length) {
@@ -93,13 +97,21 @@ $('#push').addEventListener('click', e => run(e.target, $('#cloud-out'), '先比
   const { r, text } = await compare();
   show($('#cloud-out'), text);
   if (r.diff.same) return;
-  if (!confirm(`要把這些改動推上 Larch 雲端，蓋掉雲端那份嗎？\n\n${text}`)) return;
+  if (!await window.LarchConfirm({
+    title: '把這些改動推上 Larch 雲端？',
+    message: '雲端那份會被本機這份蓋掉。推之前本機會先備份。',
+    detail: text, okText: '推送', danger: true,
+  })) return;
   const res = await post('/api/lp/sync/push', { projectId: $('#pid').value.trim(), etag: r.etag });
   show($('#cloud-out'), `推好了，雲端版本 ${res.revision}。本機推之前的備份：${res.backup}\n\n${text}`);
 }));
 
 $('#pull').addEventListener('click', e => run(e.target, $('#cloud-out'), '拉取中…', async () => {
-  if (!confirm('從 Larch 雲端拉回來，蓋掉本機這份？蓋之前本機會備份。')) return;
+  if (!await window.LarchConfirm({
+    title: '從 Larch 雲端拉回本機？',
+    message: '本機這份會被雲端那份蓋掉。蓋之前本機會先備份。',
+    okText: '拉回本機', danger: true,
+  })) return;
   const r = await post('/api/lp/sync/pull', { projectId: $('#pid').value.trim() });
   show($('#cloud-out'), `拉回來了（雲端版本 ${r.revision}）。本機原本那份備份在：${r.backup}`);
   addReload($('#cloud-out'));

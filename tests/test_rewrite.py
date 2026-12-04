@@ -1,3 +1,4 @@
+import os
 import copy, json, os, unittest
 from lp import rewrite
 
@@ -233,3 +234,19 @@ class Defaults(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LocalIdTest(unittest.TestCase):
+    """沒有 id 的專案：同一個檔每次同一個 id，不同檔不同 id，有 id 的不動。"""
+
+    def test_stable_and_distinct(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, 'a', 'project.json'), os.path.join(d, 'b', 'project.json')
+            bare = {'boards': []}
+            ida = rewrite.fill_defaults(bare, a)['id']
+            self.assertEqual(ida, rewrite.fill_defaults(bare, a)['id'])
+            self.assertNotEqual(ida, rewrite.fill_defaults(bare, b)['id'])
+            self.assertTrue(ida.startswith('local-') and ida != 'local-project')
+            self.assertEqual(rewrite.fill_defaults({'id': 'project-x', 'boards': []}, a)['id'], 'project-x')
+            self.assertEqual(rewrite.fill_defaults({'id': '', 'boards': []}, a)['id'], ida)
