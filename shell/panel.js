@@ -8,6 +8,8 @@ let project = null;
 let last = null;          // 上一次的 /api/lp/state
 let stream = null;        // 分頁擷取串流，整個工作階段共用
 let captureDenied = false;
+// 桌面程式（WebKitGTK）的 getDisplayMedia 不會回應也不會失敗，等下去回饋視窗就永遠打不開，所以直接不截
+const captureUnsupported = !!window.__TAURI_INTERNALS__;
 let shot = null;          // 這次回饋的截圖 data URL
 let paused = [];          // 開面板時暫停的 <audio>/<video>
 let trail = [];
@@ -196,10 +198,13 @@ async function poll() {
 }
 
 async function grab() {
-  if (captureDenied) return null;
+  if (captureDenied || captureUnsupported) return null;
   try {
     if (!stream) {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, preferCurrentTab: true });
+      // 授權視窗一直沒回應時，6 秒後先開回饋，不附截圖
+      const timeout = new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), 6000));
+      timeout.catch(() => {});
+      stream = await Promise.race([navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, preferCurrentTab: true }), timeout]);
       stream.getVideoTracks()[0].addEventListener('ended', () => { stream = null; });
     }
     document.body.classList.add('grabbing');
@@ -223,8 +228,8 @@ async function grab() {
 }
 
 function shotStatus() {
-  $('#fb-shot-status').textContent = shot ? '已附截圖' : (captureDenied ? '截圖：未授權' : '截圖：失敗');
-  $('#fb-regrant').hidden = !!shot;
+  $('#fb-shot-status').textContent = shot ? '已附截圖' : captureUnsupported ? '桌面程式不會自動附截圖' : (captureDenied ? '截圖：未授權' : '截圖：失敗');
+  $('#fb-regrant').hidden = !!shot || captureUnsupported;
 }
 
 function option(line, label) {

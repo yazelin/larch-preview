@@ -12,11 +12,21 @@ window.__TAURI_INTERNALS__ = { invoke: (cmd, args, opts) => { window.__calls.pus
   if (cmd === 'env_info') return Promise.resolve({ current: '/p/a/project.json', recent: [{ path: '/p/a/project.json', name: '測試專案甲', exists: true }, { path: '/p/b/project.json', name: '測試專案乙', exists: true }] });
   return Promise.resolve(); } };`;
 
+// 預覽外框（/）的縮小版：自己的工具列、切白板會改網址
+const SHELL = `<!doctype html><title>shell</title><body>
+<div id="controls"><button id="view-toggle">白板</button><button id="fb-open">回饋</button><button id="sync-open">雲端</button>
+<label class="jump"><select id="jump"><option value="">從頭播</option><option value="c2">第二張</option></select></label></div>
+<script>window.__clicks = [];
+for (const id of ['fb-open', 'sync-open']) document.getElementById(id).onclick = () => window.__clicks.push(id);
+document.getElementById('view-toggle').onclick = () => { const u = new URL(location.href); u.searchParams.get('view') ? u.searchParams.delete('view') : u.searchParams.set('view', 'board'); history.replaceState(null, '', u); };
+document.getElementById('jump').onchange = (e) => window.__clicks.push('jump:' + e.target.value);</script></body>`;
+
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: true });
 const page = await browser.newPage();
 await page.route(`${ORIGIN}/**`, (route) => {
   const req = route.request();
   if (req.url().includes('/api/account/projects/')) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"conflict"}' });
+  if (new URL(req.url()).pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html', body: SHELL });
   return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>t</title><body>studio</body>' });
 });
 await page.addInitScript(MOCK);
@@ -93,6 +103,45 @@ const got = await actions();
 const want = ['view_play', 'view_board', 'export_zip', 'push_larch', 'recent_1', 'launcher',
   'launcher', 'open_file', 'view_studio', 'view_play', 'view_board', 'reload', 'devtools', 'quit'];
 check('按鈕、選單項目、快捷鍵都送出對的動作', JSON.stringify(got) === JSON.stringify(want), got);
+
+// 預覽外框：桌面程式裡只留一條列，預覽頁的工具收進浮動列
+await page.evaluate(() => { window.__calls = []; });
+await page.goto(`${ORIGIN}/`);
+await page.waitForSelector('#lsl-bar .page .jump');
+check('預覽頁自己的工具列藏起來', !(await page.locator('#controls').isVisible()));
+check('跳卡選單搬進浮動列', (await page.locator('#lsl-bar #jump').count()) === 1);
+check('目前在預覽，預覽按鈕是按下狀態', (await page.locator('#lsl-bar [data-view="play"]').getAttribute('aria-pressed')) === 'true');
+await page.locator('#lsl-bar [data-view="board"]').click();
+check('白板在同一頁切換、按鈕跟著變', page.url().includes('view=board') && (await page.locator('#lsl-bar [data-view="board"]').getAttribute('aria-pressed')) === 'true');
+check('白板時播放器往下讓出浮動列', await page.evaluate(() => document.documentElement.classList.contains('lsl-board')));
+await page.waitForTimeout(600);
+check('看得到字的按鈕不跳提示', await page.locator('#lsl-bar button[title]').count() === 0, await page.locator('#lsl-bar button[title]').count());
+await page.setViewportSize({ width: 700, height: 720 });
+await page.waitForTimeout(700);
+check('窄視窗收成圖示、改掛提示', await page.evaluate(() => document.getElementById('lsl-bar').classList.contains('compact')) && (await page.locator('#lsl-bar .page button[title]').count()) === 3);
+await page.setViewportSize({ width: 1280, height: 720 });
+await page.locator('#lsl-bar [data-view="play"]').click();
+check('再按預覽切回來', !page.url().includes('view=board'));
+check('切回播放就不讓位', !(await page.evaluate(() => document.documentElement.classList.contains('lsl-board'))));
+await page.locator('#lsl-bar [data-click="fb-open"]').click();
+await page.locator('#lsl-bar [data-click="sync-open"]').click();
+await page.selectOption('#lsl-bar #jump', 'c2');
+check('回饋、雲端、跳卡都接到預覽頁原本的功能', JSON.stringify(await page.evaluate(() => window.__clicks)) === '["fb-open","sync-open","jump:c2"]', await page.evaluate(() => window.__clicks));
+await page.locator('#lsl-bar .lib').click();
+check('素材庫開成浮層', await page.locator('#lsl-lib iframe').count() === 1);
+await page.keyboard.press('Escape');
+check('Esc 關掉素材庫', await page.locator('#lsl-lib').count() === 0);
+await page.locator('#lsl-bar .lib').click();
+await page.locator('#lsl-lib .close').click();
+check('關閉鈕關掉素材庫', await page.locator('#lsl-lib').count() === 0);
+check('預覽頁切換不經過外殼重新載入', (await actions()).length === 0, await actions());
+// 焦點在 iframe 裡（預覽頁的遊戲）時快捷鍵照樣有效
+await page.evaluate(() => { const f = document.createElement('iframe'); f.id = 'game'; f.srcdoc = '<input id=k>'; document.body.appendChild(f); });
+await page.waitForTimeout(1200);
+await page.frameLocator('#game').locator('#k').focus();
+await page.keyboard.press('Control+Q');
+await page.waitForTimeout(100);
+check('焦點在 iframe 裡按 Ctrl+Q 也會結束', JSON.stringify(await actions()) === '["quit"]', await actions());
 
 await browser.close();
 console.log(failed ? `${failed} 項失敗` : '全部通過');
