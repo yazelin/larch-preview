@@ -501,7 +501,8 @@ async function handlePush() {
     const d = await api('/api/lp/sync/diff', { projectId: pid, apiKey: customKey || undefined });
     if (d.error) throw new Error(d.error);
     if (d.diff.same) {
-      banner('內容跟雲端一樣，沒有要推的改動。');
+      // 頁面上方的提示列在雲端視窗的背景底下看不到，改用疊在最上面的訊息視窗
+      await window.LarchAlert({ title: '沒有要推的改動', message: `本機這份跟雲端的「${d.title}」一樣（雲端版本 ${d.revision ?? ''}）。` });
       return;
     }
     if (!await window.LarchConfirm({
@@ -532,6 +533,8 @@ async function handlePush() {
 }
 
 function onKey(e) {
+  // 任何對話框（回饋、雲端、確認視窗）開著時，預覽頁的快捷鍵都不動作；字是要打進欄位的
+  if (document.querySelector('dialog[open]')) return;
   if (e.key === 'ArrowLeft' && !dialog.open && !syncDialog?.open && !(e.ctrlKey || e.metaKey || e.altKey)
       && !e.target.closest?.('input, textarea, select, [contenteditable="true"]')
       && (player.contentDocument?.querySelector('.vn2-text') || customDialogueFrame())) {

@@ -66,15 +66,15 @@ try {
     const r = still?.getBoundingClientRect();
     return { body: document.body.classList.contains('frozen'), stillShown: !!still && getComputedStyle(still).display !== 'none' && r.width > 1000 && r.height > 700,
       stillSrc: (still?.getAttribute('src') || '').slice(0, 22), stillLoaded: still?.complete && still?.naturalWidth > 0,
-      playerHidden: getComputedStyle(player).visibility === 'hidden' };
+      playerHidden: getComputedStyle(player).display === 'none' };
   });
   check('回饋開著時遊戲凍結：播放器藏起來、定格畫面蓋滿整頁', frozen.body && frozen.stillShown && frozen.stillLoaded && frozen.playerHidden && frozen.stillSrc === 'data:image/png;base64,', frozen);
   await page.fill('#fb-note', '桌面截圖測試');
   await page.click('#fb-submit');
   await page.waitForFunction(() => !document.getElementById('fb').open);
-  const thawed = await page.evaluate(() => ({ body: document.body.classList.contains('frozen'), player: getComputedStyle(document.getElementById('player')).visibility,
+  const thawed = await page.evaluate(() => ({ body: document.body.classList.contains('frozen'), player: getComputedStyle(document.getElementById('player')).display,
     still: getComputedStyle(document.getElementById('player-still')).display }));
-  check('送出後解凍：播放器顯示、定格畫面拿掉', !thawed.body && thawed.player === 'visible' && thawed.still === 'none', thawed);
+  check('送出後解凍：播放器顯示、定格畫面拿掉', !thawed.body && thawed.player !== 'none' && thawed.still === 'none', thawed);
   const files = readdirSync(join(dir, 'feedback'));
   const last = JSON.parse(readFileSync(join(dir, 'feedback', 'feedback.jsonl'), 'utf8').trim().split('\n').at(-1));
   const png = files.find((f) => f.endsWith('.png'));
