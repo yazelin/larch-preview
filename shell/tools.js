@@ -19,7 +19,6 @@ function select(key) {
 document.querySelectorAll('.lu-nav button').forEach(b => b.addEventListener('click', () => select(b.dataset.sec)));
 select(focus || 'ai');
 const reloadEditor = () => standalone ? null : parent.postMessage({ type: 'lp-tools:reload' }, location.origin);
-let diffEtag = null;
 
 async function run(button, out, busy, fn) {
   button.disabled = true;
@@ -74,28 +73,29 @@ $('#publish').addEventListener('click', e => run(e.target, $('#publish-out'), '�
   addReload($('#publish-out'));
 }));
 
-$('#diff').addEventListener('click', e => run(e.target, $('#cloud-out'), '比對中…', async () => {
-  diffEtag = null;
-  $('#push').disabled = true;
+// 比對：列出雲端與本機差在哪。推送按鈕一直能按，按下去會自己先比對，沒改動就直接說，不會停在灰色讓人猜原因。
+async function compare() {
   const r = await post('/api/lp/sync/diff', { projectId: $('#pid').value.trim() });
   const detail = r.diff.boards.flatMap(b => [
     ...b.changed.slice(0, 12).map(n => `　改　${b.name}／${n.label}（${n.fields.join('、')}）`),
     ...b.added.slice(0, 6).map(n => `　新增　${b.name}／${n.label}`),
     ...b.removed.slice(0, 6).map(n => `　刪掉　${b.name}／${n.label}`),
   ]);
-  show($('#cloud-out'), [`雲端：${r.title}（版本 ${r.revision}）`, ...r.lines, ...detail].join('\n'));
-  if (!r.diff.same) {
-    diffEtag = r.etag;
-    $('#push').disabled = false;
-  }
+  return { r, text: [`雲端：${r.title}（版本 ${r.revision}）`, ...r.lines, ...detail].join('\n') };
+}
+
+$('#diff').addEventListener('click', e => run(e.target, $('#cloud-out'), '比對中…', async () => {
+  const { text } = await compare();
+  show($('#cloud-out'), text);
 }));
 
-$('#push').addEventListener('click', e => run(e.target, $('#cloud-out'), '推送中…', async () => {
-  if (!diffEtag) throw new Error('先按「比對」');
-  if (!confirm('把本機這份推上 Larch 雲端，蓋掉雲端那份？')) return;
-  const r = await post('/api/lp/sync/push', { projectId: $('#pid').value.trim(), etag: diffEtag });
-  diffEtag = null;
-  show($('#cloud-out'), `推好了，雲端版本 ${r.revision}。本機推之前的備份：${r.backup}`);
+$('#push').addEventListener('click', e => run(e.target, $('#cloud-out'), '先比對雲端…', async () => {
+  const { r, text } = await compare();
+  show($('#cloud-out'), text);
+  if (r.diff.same) return;
+  if (!confirm(`要把這些改動推上 Larch 雲端，蓋掉雲端那份嗎？\n\n${text}`)) return;
+  const res = await post('/api/lp/sync/push', { projectId: $('#pid').value.trim(), etag: r.etag });
+  show($('#cloud-out'), `推好了，雲端版本 ${res.revision}。本機推之前的備份：${res.backup}\n\n${text}`);
 }));
 
 $('#pull').addEventListener('click', e => run(e.target, $('#cloud-out'), '拉取中…', async () => {
