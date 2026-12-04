@@ -117,7 +117,7 @@ const projects = path.join(tmp, 'projects');
 {
   const vendor = path.join(tmp, 'vendor-cancel');
   const app = await launch({ LARCH_VENDOR_DIR: vendor, LARCH_PROJECTS_DIR: projects });
-  const main = await findPage(app.browser, (u) => u.includes('index.html'));
+  const main = await findPage(app.browser, (u) => u.startsWith('http://tauri.localhost/') && !u.includes('sync.html'));
   const sync = await findPage(app.browser, (u) => u.includes('sync.html'), 40_000);
   step('第一次開程式（沒有官方前端）自動開始下載', !!main && !!sync, { pages: app.browser.contexts().flatMap((c) => c.pages().map((p) => p.url())) });
   if (main) await main.screenshot({ path: path.join(OUT, 'a0-launcher.png') });
@@ -139,7 +139,7 @@ const projects = path.join(tmp, 'projects');
 // ---------- A1：自動下載到完成 ----------
 let app = await launch({ LARCH_PROJECTS_DIR: projects });
 {
-  const main = await findPage(app.browser, (u) => u.includes('index.html'));
+  const main = await findPage(app.browser, (u) => u.startsWith('http://tauri.localhost/') && !u.includes('sync.html'));
   const sync = await findPage(app.browser, (u) => u.includes('sync.html'), 40_000);
   const already = fs.existsSync(path.join(DATA_DIR, 'vendor', 'larch', 'index.html'));
   if (sync) {
@@ -164,7 +164,7 @@ let app = await launch({ LARCH_PROJECTS_DIR: projects });
 
 // ---------- B：新建專案、開 /studio、生圖說明 ----------
 {
-  const main = await findPage(app.browser, (u) => u.includes('index.html'));
+  const main = await findPage(app.browser, (u) => u.startsWith('http://tauri.localhost/') && !u.includes('sync.html'));
   await main.fill('#new-name', '視窗測試');
   await main.press('#new-name', 'Enter');
   const studio = await findPage(app.browser, (u) => /127\.0\.0\.1:\d+\/studio/.test(u), 60_000);

@@ -128,19 +128,53 @@ ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖�
 
 ## 桌面程式
 
-`desktop/` 是本機 Studio 的桌面外殼（Tauri 2），目前只在 Linux 建置與實測。打開就是專案清單，選一個專案後主視窗載入它的 `/studio`。
+`desktop/` 是本機 Studio 的桌面外殼（Tauri 2），有 Linux 與 Windows 版。打開就是專案清單，選一個專案後主視窗載入它的 `/studio`。
 
-外殼本身不帶 Larch 的程式碼：它在背景跑這個資料夾的 `serve.py`，官方前端用 `sync.py` 抓到 `vendor/larch/` 的那份。所以要先照上面裝好 larch-preview（預設在 `~/larch-preview`），安裝檔裡只有外殼。
+安裝檔都不帶 Larch 的程式碼（官方前端）：第一次用時從 larch.ink 下載一份到本機。
+
+- **Linux**：外殼在背景跑這個資料夾的 `serve.py`，官方前端用 `sync.py` 抓到 `vendor/larch/` 的那份。所以要先照上面裝好 larch-preview（預設在 `~/larch-preview`），安裝檔裡只有外殼。
+- **Windows**：不用裝 Python、不用 clone。安裝檔自己帶一份嵌入版 Python（含 Pillow）與 `serve.py`、`lp/`、`shell/`；官方前端第一次開程式時自動下載到 `%LOCALAPPDATA%\tw.yazelin.larch-studio-local\vendor`。
 
 ### 安裝
 
 ```bash
 cd ~/larch-preview/desktop/src-tauri
 cargo tauri build                    # 需要 Rust、tauri-cli 2、libwebkit2gtk-4.1-dev
-sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.3_amd64.deb
+sudo apt install ./target/release/bundle/deb/larch-studio-local_0.2.0_amd64.deb
 ```
 
 裝好後應用程式選單有「Larch 本機工作室」，也可以在終端機打 `larch-studio-local`，或直接帶專案路徑 `larch-studio-local path/to/project.json`。不想安裝就跑 `target/release/bundle/appimage/` 裡的 AppImage。
+
+#### Windows
+
+安裝檔由 GitHub Actions 的 `windows` 工作流程建（`.github/workflows/windows.yml`），在那次執行的 Artifacts 下載 `larch-studio-local-windows`，裡面有兩種，擇一：
+
+- `larch-studio-local_0.2.0_x64-setup.exe`（建議）：裝到目前使用者（`%LOCALAPPDATA%\larch-studio-local`），不用系統管理員權限。
+- `larch-studio-local_0.2.0_x64_zh-TW.msi`：裝到 Program Files，要系統管理員權限。
+
+安裝檔沒有程式碼簽章，Windows 會跳「Windows 已保護您的電腦」：按「其他資訊」→「仍要執行」。Windows 10、11 內建 WebView2；沒有的話安裝程式會自動下載。
+
+第一次打開會自動開始下載官方前端（約 26 MB、幾分鐘，可以取消；沒網路會說連不上）。之後不用網路也能開專案、編輯、預覽、回饋。
+
+| | Windows 的位置 |
+| --- | --- |
+| 新專案、下載、匯入的專案 | `文件\LarchProjects` |
+| 官方前端 | `%LOCALAPPDATA%\tw.yazelin.larch-studio-local\vendor` |
+| 最近開啟清單 | `%APPDATA%\tw.yazelin.larch-studio-local\recent.json` |
+| Larch API 金鑰（從 Larch 下載、推回雲端用） | `%USERPROFILE%\.config\larch\key`（純文字一行），或環境變數 `LARCH_API_KEY` |
+| 本機 Studio 設定 | `%USERPROFILE%\.config\larch-preview\studio.json` |
+
+AI 生圖預設關閉：要在 `studio.json` 設自己的生圖服務與金鑰才會開（見上面「AI 生圖」），沒設時編輯器的生圖會說明沒開，不會出錯。
+
+自己建（要在 Windows 上，裝好 Rust、Node、Python 3.12）：
+
+```powershell
+python desktop\win_runtime.py          # 組 desktop\win-runtime\{python,app}（嵌入版 Python＋Pillow＋serve.py）
+cd desktop\src-tauri
+npx @tauri-apps/cli@2 build             # 產出 target\release\bundle\{msi,nsis}
+```
+
+`tauri.windows.conf.json` 只在 Windows 生效：打包 msi、nsis，把 `desktop/win-runtime/` 放進安裝檔的資源資料夾。外殼開啟時看資源資料夾裡有沒有 `app/serve.py` 與 `python/`，有就用它（Windows 版），沒有就照 Linux 的做法找 `~/larch-preview`。
 
 ### 功能
 
@@ -158,7 +192,8 @@ sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.3_amd64.deb
 - **視窗大小**：預設 1440×920，螢幕工作區放不下就縮到工作區四周各留 24 像素、置中；專案清單的開始卡片依寬度自動換行。
 - **確認與訊息視窗**：推送、拉回、推素材前的確認，打不開專案、匯入匯出結果，都用 Larch 風格的對話框（`shell/confirm.js`、`inject.js` 的 `__lslNotice`），不用系統的 confirm／GTK 訊息框。會蓋掉資料的動作預設焦點在「取消」，Esc＝取消；推送前的改動清單太長時在框裡捲動。
 - **回饋時遊戲凍結**：回饋、雲端視窗開著時，播放器換成剛截的定格畫面、本身 `display: none`，RPG 地圖不再重繪；沒凍結時 WebKitGTK 的頁面行程吃滿一核，快速打字會掉字（Xvfb 實測 50 字只進 9 到 22 字，凍結後 5 輪都 50 字）。
-- **關閉不留行程**：關視窗或 Ctrl+Q 會結束 serve.py；外殼被強制結束時，serve.py 也會跟著收到結束訊號。
+- **關閉不留行程**：關視窗或 Ctrl+Q 會結束 serve.py；外殼被強制結束時，serve.py 也會跟著結束（Linux 用 PR_SET_PDEATHSIG，Windows 把子行程放進「Job 關閉就全部結束」的 Job Object）。
+- **回饋截圖**：Linux 叫 WebKitGTK 的 snapshot，Windows 叫 WebView2 的 CapturePreview，都截主視窗目前看得到的範圍（含 iframe 裡的播放器、RPG 的 WebGL canvas）。
 
 專案選單的「推回 Larch」「推素材到 GitHub」由 serve.py 那一側實作。外殼的約定：`GET /api/lp/desktop/capabilities` 回 `{"pushLarch": "/頁面路徑", "pushGithub": "/頁面路徑"}`，外殼就把主視窗導到那一頁；端點不存在或缺那一項時，選單顯示還沒啟用。
 
@@ -170,9 +205,10 @@ sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.3_amd64.deb
 
 | 變數 | 預設 | 用途 |
 | --- | --- | --- |
-| `LARCH_PREVIEW_DIR` | `~/larch-preview` | larch-preview 資料夾（serve.py、sync.py、前端快取） |
-| `LARCH_PROJECTS_DIR` | `~/LarchProjects` | 新建、下載、匯入專案的存放處 |
-| `LARCH_PYTHON` | `python3` | 執行 serve.py 用的 Python |
+| `LARCH_PREVIEW_DIR` | `~/larch-preview`（Windows：安裝資料夾的 `app`） | larch-preview 資料夾（serve.py、sync.py） |
+| `LARCH_VENDOR_DIR` | `<larch-preview>/vendor`（Windows：`%LOCALAPPDATA%\tw.yazelin.larch-studio-local\vendor`） | 官方前端快取的上層資料夾（底下有 `larch/`、`larch-plugins/`）；serve.py、sync.py 也認這個變數 |
+| `LARCH_PROJECTS_DIR` | `~/LarchProjects`（Windows：`文件\LarchProjects`） | 新建、下載、匯入專案的存放處 |
+| `LARCH_PYTHON` | `python3`（Windows：安裝資料夾的 `python\python.exe`） | 執行 serve.py 用的 Python |
 
 ### 測試
 
@@ -188,7 +224,7 @@ xvfb-run -a desktop/src-tauri/target/release/larch-studio-local --selftest A/pro
 
 `--selftest` 不用手動操作：依序開 A、開 B、從「最近開啟」選單切回 A、匯出 zip 再匯入、在匯入的那份按回饋送出並檢查存下的截圖（不是一片空白、沒截到浮動列與回饋視窗），每一步確認 `/studio` 白板畫出卡片、舊的 serve.py 已結束、埠沒變，結果一行一筆 JSON，最後自己關掉。自我測試的最近開啟清單寫在暫存資料夾，跑完就刪，不會動到平常用的清單。兩個選用的環境變數：`LSL_SELFTEST_SCENARIO=腳本.js` 在按回饋前先在預覽頁跑一段腳本（例如按「開始遊戲」進到 RPG 地圖），`LSL_SELFTEST_SHOT_OUT=資料夾` 把截圖另存一份出來看。在 Wayland 桌面跑：`GDK_BACKEND=wayland larch-studio-local --selftest A B`。跑完用 `ps` 看沒有殘留的 `serve.py`。
 
-Windows 版還沒做：外殼程式碼已避開 Linux 專屬寫法（子行程跟著結束那段只在 Linux 編譯），安裝檔與實測之後再補。
+Windows 版在 GitHub Actions 的 windows runner 上驗（`.github/workflows/windows.yml`）：組執行環境、`cargo test`、打包、用 NSIS 安裝檔裝起來，接著跑 `tests/win_gui.mjs`（外殼設 `LSL_WEBVIEW_DEBUG_PORT` 時 WebView2 開除錯埠，用 playwright 接上去實際操作：第一次開程式自動下載官方前端並按取消、再讓它下載完、新建專案開 `/studio`、沒生圖金鑰時的說明、用 taskkill 強制結束外殼看 serve.py 有沒有跟著結束）、`--selftest`（同上，含 WebView2 回饋截圖）、Windows 上的 pytest。截圖與安裝後的檔案上傳成那次執行的 artifact。
 
 ## 網頁遊戲卡
 
