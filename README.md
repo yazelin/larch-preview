@@ -137,7 +137,7 @@ ONLINE=1 node tests/test_studio.mjs path/to/project.json      # 放行外部圖�
 ```bash
 cd ~/larch-preview/desktop/src-tauri
 cargo tauri build                    # 需要 Rust、tauri-cli 2、libwebkit2gtk-4.1-dev
-sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.2_amd64.deb
+sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.3_amd64.deb
 ```
 
 裝好後應用程式選單有「Larch 本機工作室」，也可以在終端機打 `larch-studio-local`，或直接帶專案路徑 `larch-studio-local path/to/project.json`。不想安裝就跑 `target/release/bundle/appimage/` 裡的 AppImage。
@@ -150,7 +150,7 @@ sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.2_amd64.deb
 - **切換專案**：專案選單的「最近開啟」或專案清單（Ctrl+Shift+O）。切換時先停掉舊的 serve.py 再開新的。同一個專案每次用同一個埠（由路徑算出，20000 到 28999），編輯器存在瀏覽器裡的偏好與草稿才不會每次歸零。
 - **上方浮動列**：視窗沒有傳統選單列，改成畫面上方中央一條跟官方工具列同樣式的浮動列，在編輯器裡會自動擺在官方左上工具列與右上播放鈕之間，視窗窄時收成只剩圖示。左邊是專案名稱，點開是專案選單（專案清單、開啟專案、最近開啟、匯出 zip、在檔案管理員顯示、推回 Larch、推素材到 GitHub、更新官方前端、重新整理、開發者工具、結束），方向鍵可以移動、Esc 關掉；右邊是編輯、預覽、白板三顆切換鈕，在編輯器裡還有「本機工具」。在預覽與白板，預覽頁自己的工具列收起來，回饋、素材庫、雲端同步、跳到哪張卡都搬進這一條；素材庫開成浮層，Esc 或右上角關閉鈕關掉。白板頁的播放器會往下讓出浮動列的高度。按鈕看得到字時不跳提示，視窗窄到只剩圖示才有。
 - **快捷鍵**：編輯器 Ctrl+1、預覽播放 Ctrl+2、白板唯讀 Ctrl+3、專案清單 Ctrl+Shift+O、開啟專案 Ctrl+O、重新整理 Ctrl+R、開發者工具 F12、結束 Ctrl+Q。焦點在遊戲畫面、本機工具或素材庫裡也有效。
-- **回饋**：桌面程式不會自動附截圖（WebKitGTK 的螢幕擷取不會回應），回饋視窗直接打開，標題會寫明。瀏覽器裡照舊附截圖；授權視窗 6 秒沒回應就先開回饋、不附圖。
+- **回饋截圖**：按回饋（F 或浮動列的「回饋」）時，先把浮動列與工具列藏起來，請外殼把主視窗目前的畫面畫成 PNG（WebKitGTK 的 snapshot，`capture_view` 指令），再打開回饋視窗；截圖跟回饋一起存進 `feedback/`。播放器的立繪、背景、台詞，白板，RPG 地圖（WebGL）都截得到，Xvfb 與 Wayland 都實測過。外殼 8 秒沒回應或截圖失敗，回饋視窗照樣打開並寫出原因；「重新截圖」可以再截一次。瀏覽器裡照舊用分頁擷取，授權視窗 6 秒沒回應就先開回饋、不附圖。
 - **頁面錯誤紀錄**：頁面上沒接住的錯誤會印在終端機（`[page] error …`），從終端機啟動時查得到。
 - **同步**：專案選單或專案清單右上的「更新官方前端」跑 `sync.py`，另開視窗顯示進度。第一次沒有前端快取時，專案清單上方會提示並提供同一顆按鈕。
 - **存檔衝突提示**：專案檔在編輯器打開後被外部改過（VS Code、agent），編輯器存檔會被 serve.py 擋下（409）。外殼在畫面上方跳一張白色提示卡，按「重新整理」載入最新版。
@@ -175,13 +175,14 @@ sudo apt install ./target/release/bundle/deb/larch-studio-local_0.1.2_amd64.deb
 
 ```bash
 python3 -m pytest tests/test_desktop_helper.py       # 新建、zip 匯入匯出
-node tests/test_desktop_inject.mjs                   # 注入頁面的程式：409 提示、拖放 zip、浮動列與選單、快捷鍵
+node tests/test_desktop_inject.mjs                   # 注入頁面的程式：409 提示、拖放 zip、浮動列與選單、快捷鍵（含焦點在 iframe 裡）
+node tests/test_desktop_feedback.mjs                 # 桌面回饋截圖的頁面這一側：截圖時機、存檔、失敗與逾時
 python3 -m pytest tests/test_ui_assets.py           # 介面共用檔：desktop/ui 的副本、圖示齊全、沒有 emoji
 cd desktop/src-tauri && cargo test                   # 外殼的小函式
 xvfb-run -a desktop/src-tauri/target/release/larch-studio-local --selftest A/project.json B/project.json
 ```
 
-`--selftest` 不用手動操作：依序開 A、開 B、從「最近開啟」選單切回 A、匯出 zip 再匯入，每一步確認 `/studio` 白板畫出卡片、舊的 serve.py 已結束、埠沒變，結果一行一筆 JSON，最後自己關掉。自我測試的最近開啟清單寫在暫存資料夾，跑完就刪，不會動到平常用的清單。跑完用 `ps` 看沒有殘留的 `serve.py`。
+`--selftest` 不用手動操作：依序開 A、開 B、從「最近開啟」選單切回 A、匯出 zip 再匯入、在匯入的那份按回饋送出並檢查存下的截圖（不是一片空白、沒截到浮動列與回饋視窗），每一步確認 `/studio` 白板畫出卡片、舊的 serve.py 已結束、埠沒變，結果一行一筆 JSON，最後自己關掉。自我測試的最近開啟清單寫在暫存資料夾，跑完就刪，不會動到平常用的清單。兩個選用的環境變數：`LSL_SELFTEST_SCENARIO=腳本.js` 在按回饋前先在預覽頁跑一段腳本（例如按「開始遊戲」進到 RPG 地圖），`LSL_SELFTEST_SHOT_OUT=資料夾` 把截圖另存一份出來看。在 Wayland 桌面跑：`GDK_BACKEND=wayland larch-studio-local --selftest A B`。跑完用 `ps` 看沒有殘留的 `serve.py`。
 
 Windows 版還沒做：外殼程式碼已避開 Linux 專屬寫法（子行程跟著結束那段只在 Linux 編譯），安裝檔與實測之後再補。
 

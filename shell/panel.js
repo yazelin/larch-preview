@@ -8,8 +8,9 @@ let project = null;
 let last = null;          // 上一次的 /api/lp/state
 let stream = null;        // 分頁擷取串流，整個工作階段共用
 let captureDenied = false;
-// 桌面程式（WebKitGTK）的 getDisplayMedia 不會回應也不會失敗，等下去回饋視窗就永遠打不開，所以直接不截
-const captureUnsupported = !!window.__TAURI_INTERNALS__;
+// 桌面程式（WebKitGTK）的 getDisplayMedia 不會回應：改請外殼的 capture_view 把主視窗畫成 PNG
+const desktopCapture = !!window.__TAURI_INTERNALS__;
+let captureError = '';    // 最近一次截圖失敗的原因，顯示在回饋視窗標題下
 let shot = null;          // 這次回饋的截圖 data URL
 let paused = [];          // 開面板時暫停的 <audio>/<video>
 let trail = [];
@@ -197,14 +198,36 @@ async function poll() {
   setTimeout(poll, 1000);
 }
 
+const withTimeout = (p, ms, msg) => {
+  const t = new Promise((_, no) => setTimeout(() => no(Object.assign(new Error(msg), { name: 'TimeoutError' })), ms));
+  t.catch(() => {});
+  return Promise.race([p, t]);
+};
+const nextFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+// 桌面程式：先藏起工具列與提示、等兩個畫格讓畫面更新，再請外殼截主視窗
+async function grabDesktop() {
+  document.body.classList.add('grabbing');
+  try {
+    await nextFrames();
+    const buf = await withTimeout(window.__TAURI_INTERNALS__.invoke('capture_view'), 8000, '截圖逾時');
+    const blob = new Blob([buf], { type: 'image/png' });
+    return await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+  } finally {
+    document.body.classList.remove('grabbing');
+  }
+}
+
 async function grab() {
-  if (captureDenied || captureUnsupported) return null;
+  captureError = '';
+  if (desktopCapture) {
+    try { return await grabDesktop(); } catch (e) { captureError = String(e?.message || e); return null; }
+  }
+  if (captureDenied) return null;
   try {
     if (!stream) {
       // 授權視窗一直沒回應時，6 秒後先開回饋，不附截圖
-      const timeout = new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), 6000));
-      timeout.catch(() => {});
-      stream = await Promise.race([navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, preferCurrentTab: true }), timeout]);
+      stream = await withTimeout(navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, preferCurrentTab: true }), 6000, '授權逾時');
       stream.getVideoTracks()[0].addEventListener('ended', () => { stream = null; });
     }
     document.body.classList.add('grabbing');
@@ -212,7 +235,7 @@ async function grab() {
     v.srcObject = stream;
     v.muted = true;
     await v.play();
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await nextFrames();
     const c = document.createElement('canvas');
     c.width = v.videoWidth;
     c.height = v.videoHeight;
@@ -221,6 +244,7 @@ async function grab() {
     return c.toDataURL('image/png');
   } catch (e) {
     if (e.name === 'NotAllowedError') captureDenied = true;
+    captureError = e.name === 'TimeoutError' ? e.message : '';
     return null;
   } finally {
     document.body.classList.remove('grabbing');
@@ -228,8 +252,9 @@ async function grab() {
 }
 
 function shotStatus() {
-  $('#fb-shot-status').textContent = shot ? '已附截圖' : captureUnsupported ? '桌面程式不會自動附截圖' : (captureDenied ? '截圖：未授權' : '截圖：失敗');
-  $('#fb-regrant').hidden = !!shot || captureUnsupported;
+  $('#fb-shot-status').textContent = shot ? '已附截圖' : captureDenied ? '截圖：未授權' : `截圖失敗${captureError ? '：' + captureError : ''}`;
+  $('#fb-regrant').hidden = !!shot && !desktopCapture;   // 桌面程式隨時可以重截
+  $('#fb-regrant').textContent = desktopCapture || !captureDenied ? '重新截圖' : '重新授權截圖';
 }
 
 function option(line, label) {
@@ -525,3 +550,4 @@ await refreshProject();
   }
 }
 poll();
+

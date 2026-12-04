@@ -22,5 +22,10 @@ ureq = { version = "2", default-features = false }
 dirs = "5"
 libc = "0.2"
 
+# 回饋截圖：直接叫 WebKitGTK 把主視窗畫成圖（WebKitGTK 的 getDisplayMedia 不會回應）
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1"
+cairo-rs = { version = "0.22", features = ["png"] }
+
 [profile.release]
 strip = true
